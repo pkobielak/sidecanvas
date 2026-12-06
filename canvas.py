@@ -461,6 +461,18 @@ def unfinished(canvas):
     return max(live, key=lambda o: o.get("t", 0)) if live else None
 
 
+def stale(canvas, text, asked):
+    # a drawing the answer points at by number, not sent again since the prompt, that still shows an open state
+    latest = {}
+    for o in load(canvas):
+        if o.get("op") == "picture" and o.get("model") == "Claude" and isinstance(o.get("num"), int):
+            latest[o["num"]] = o
+    for num in map(int, re.findall(r"\bdrawing (\d+)", text.lower())):
+        o = latest.get(num)
+        if o and o.get("t", 0) < asked and any(ch in a for a in o.get("art", []) for ch in "◐○"):
+            return o
+
+
 def nudge():
     # PostToolUse hook: while a build drawing shows work in progress, remind the model every 5 tool calls
     try:
@@ -495,9 +507,12 @@ def gate():
         if pic:  # the human must not be left looking at "in progress" after the work stopped
             return print(json.dumps({"decision": "block", "reason": f'Drawing {pic["num"]} ("{pic["title"]}") on the canvas still shows a part in progress, but you are ending the turn. Send it again as a redraw of drawing {pic["num"]} showing the real states now: green ✔ built, red ✖ failed, yellow ◐ waiting on the human, grey ○ not started. Then end with one short line and do not repeat your answer.'}))
         text = str(ev.get("last_assistant_message") or "")
+        asked = max([e.get("t", 0) for e in load(canvas + "-events") if e.get("hook_event_name") == "UserPromptSubmit"] + [0])
+        pic = stale(canvas, text, asked)
+        if pic:  # the text moved on ("row 3 is green now") while the canvas still shows the old state
+            return print(json.dumps({"decision": "block", "reason": f'Your answer points at drawing {pic["num"]} ("{pic["title"]}"), which still shows parts as waiting (◐ or ○) and was not sent again in this turn. If anything you just said changes a state on it, send it again now as a redraw of drawing {pic["num"]} with the change wrapped in <new>…</new>. Then, or if it is still accurate, end with one short line and do not repeat your answer.'}))
         if len(text) < 600 or not has_shape(text):
             return  # short, or plain prose: nothing a drawing would add
-        asked = max([e.get("t", 0) for e in load(canvas + "-events") if e.get("hook_event_name") == "UserPromptSubmit"] + [0])
         if any(o.get("op") == "picture" and o.get("model") == "Claude" and o.get("t", 0) > asked for o in load(canvas)):
             return
         print(json.dumps({"decision": "block", "reason": "You answered without drawing on the canvas. Draw the substance of your answer now with the sidecanvas draw tool (the rules are in the CANVAS instructions from session start), then end with one short line. Do not repeat the answer."}))
@@ -1078,6 +1093,9 @@ def selftest():
         assert unfinished(f.name)["num"] == 1  # 2 was redrawn as finished, 1 is still open
         pic(1, 4, "<green>✔ a</green>"), f.flush()
         assert unfinished(f.name) is None
+        pic(3, 5, "<yellow>◐ hooks</yellow>"), f.flush()
+        assert stale(f.name, "Row 3 of drawing 3 is green as well.", 9)["num"] == 3  # said in text, not on the canvas
+        assert stale(f.name, "See drawing 3.", 4) is None and stale(f.name, "See drawing 1.", 9) is None  # sent this turn; nothing open
     assert only_list(["<working>… 1  Search</working>", "<grey>○ 2  Listing</grey>", "<grey>○ 3  Tests</grey>"])
     assert only_list(["Parts", "─────", "✔ search", "… listing", "○ tests"])  # a rule under a title does not make it a picture
     assert not only_list(["   TOOL    CALLS", "────────────────", "1  search  797", "2  listing 415"])  # a table
