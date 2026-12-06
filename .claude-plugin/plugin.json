@@ -1,0 +1,15 @@
+{
+  "name": "sidecanvas",
+  "description": "A pane beside each Claude Code session in herdr where Claude presents its answers as drawings: canvas for the slides, chat for the narration.",
+  "author": {
+    "name": "pkobielak"
+  },
+  "repository": "https://github.com/pkobielak/sidecanvas",
+  "license": "MIT",
+  "keywords": [
+    "herdr",
+    "canvas",
+    "visual",
+    "hooks"
+  ]
+}

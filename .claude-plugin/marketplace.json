@@ -1,0 +1,13 @@
+{
+  "name": "sidecanvas",
+  "owner": {
+    "name": "pkobielak"
+  },
+  "plugins": [
+    {
+      "name": "sidecanvas",
+      "source": "./",
+      "description": "A pane beside each Claude Code session in herdr where Claude presents its answers as drawings: canvas for the slides, chat for the narration."
+    }
+  ]
+}

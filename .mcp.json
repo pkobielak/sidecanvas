@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "canvas": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/canvas.py",
+        "mcp"
+      ]
+    }
+  }
+}
