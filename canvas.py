@@ -270,6 +270,11 @@ def hook():
         append(canvas + "-events", {"t": time.time(), **rec})
         for url in opened_prs(ev):
             append(canvas, {"op": "pr", "url": url, "t": time.time()})
+        if ev.get("hook_event_name") in ("SessionStart", "UserPromptSubmit"):
+            me = os.path.abspath(__file__)  # tells a viewer left over from an older version where the code is now
+            if not os.path.exists(canvas + ".code") or open(canvas + ".code").read() != me:
+                with open(canvas + ".code", "w") as f:
+                    f.write(me)
         if ev.get("hook_event_name") == "SessionStart":
             open_pane(canvas, ev.get("cwd") or os.getcwd())
     except Exception:  # a hook must never disturb the session; leave a trace instead
@@ -971,6 +976,24 @@ def scrolled(fd, scroll, page):
     return max(0, scroll)
 
 
+def newer_code(canvas, born):
+    # the file to restart the viewer into: the copy the session's hooks run from now (a plugin update
+    # installs into a new folder), or this file after it changed. Only code that at least parses.
+    me = os.path.abspath(__file__)
+    try:
+        want = open(canvas + ".code").read().strip()
+    except OSError:
+        want = ""
+    for path in ([want] if want and want != me else []) + [me]:
+        try:
+            if path == me and os.path.getmtime(me) == born:
+                continue
+            compile(open(path, encoding="utf-8").read(), path, "exec")
+            return path
+        except (OSError, SyntaxError):
+            pass
+
+
 def paint_loop(canvas):
     draw.cols_file = canvas + ".cols"
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))  # so the hook can stop us and the terminal is restored
@@ -993,13 +1016,10 @@ def paint_loop(canvas):
                 scroll = scrolled(fd, scroll, max(1, shutil.get_terminal_size((90, 40)).lines - 4))
             scroll = draw(*state, frame, scroll)
             frame += 1
-            if frame % 10 == 0 and os.path.getmtime(__file__) != born:
-                try:  # only restart into code that at least parses
-                    compile(open(__file__, encoding="utf-8").read(), __file__, "exec")
-                    reload = True
+            if frame % 10 == 0:
+                reload = newer_code(canvas, born)
+                if reload:
                     break
-                except SyntaxError:
-                    born = os.path.getmtime(__file__)
             time.sleep(0.1)
     except KeyboardInterrupt:
         pass
@@ -1009,7 +1029,7 @@ def paint_loop(canvas):
         sys.stdout.write(E + "?1006l" + E + "?1000l" + E + "?7h" + E + "?25h" + E + "?1049l")
         sys.stdout.flush()
     if reload:
-        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+        os.execv(sys.executable, [sys.executable, reload] + sys.argv[1:])
 
 
 def live(canvas):
@@ -1096,6 +1116,15 @@ def selftest():
         pic(3, 5, "<yellow>◐ hooks</yellow>"), f.flush()
         assert stale(f.name, "Row 3 of drawing 3 is green as well.", 9)["num"] == 3  # said in text, not on the canvas
         assert stale(f.name, "See drawing 3.", 4) is None and stale(f.name, "See drawing 1.", 9) is None  # sent this turn; nothing open
+    with tempfile.TemporaryDirectory() as d:
+        me, c, other = os.path.abspath(__file__), os.path.join(d, "x.canvas"), os.path.join(d, "canvas.py")
+        assert newer_code(c, os.path.getmtime(me)) is None and newer_code(c, 0) == me  # unchanged; changed
+        open(c + ".code", "w").write(other)
+        assert newer_code(c, os.path.getmtime(me)) is None  # the named copy does not exist: stay
+        open(other, "w").write("x = (")
+        assert newer_code(c, os.path.getmtime(me)) is None  # it does not parse: stay
+        open(other, "w").write("x = 1")
+        assert newer_code(c, os.path.getmtime(me)) == other
     assert only_list(["<working>… 1  Search</working>", "<grey>○ 2  Listing</grey>", "<grey>○ 3  Tests</grey>"])
     assert only_list(["Parts", "─────", "✔ search", "… listing", "○ tests"])  # a rule under a title does not make it a picture
     assert not only_list(["   TOOL    CALLS", "────────────────", "1  search  797", "2  listing 415"])  # a table
