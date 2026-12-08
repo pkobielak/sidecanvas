@@ -150,6 +150,7 @@ def clip(o, n=400):
 def append(path, *objs):
     # one write() per call, so lines from concurrent hook processes never interleave
     data = "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in objs).encode()
+    os.makedirs(os.path.dirname(path), exist_ok=True)  # the first session in a folder starts before Claude Code creates its transcript folder
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(fd, data)
@@ -1117,6 +1118,8 @@ def selftest():
         assert stale(f.name, "Row 3 of drawing 3 is green as well.", 9)["num"] == 3  # said in text, not on the canvas
         assert stale(f.name, "See drawing 3.", 4) is None and stale(f.name, "See drawing 1.", 9) is None  # sent this turn; nothing open
     with tempfile.TemporaryDirectory() as d:
+        append(os.path.join(d, "new-folder", "x.canvas"), {"a": 1})  # a folder that does not exist yet
+        assert load(os.path.join(d, "new-folder", "x.canvas")) == [{"a": 1}]
         me, c, other = os.path.abspath(__file__), os.path.join(d, "x.canvas"), os.path.join(d, "canvas.py")
         assert newer_code(c, os.path.getmtime(me)) is None and newer_code(c, 0) == me  # unchanged; changed
         open(c + ".code", "w").write(other)
