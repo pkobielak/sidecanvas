@@ -1,80 +1,92 @@
+<div align="center">
+
 # sidecanvas
 
-A pane beside each Claude Code session in [herdr](https://herdr.dev), where Claude presents its answers as drawings. The canvas holds the slides; the chat is the narration.
+**A canvas beside every Claude Code session, where Claude draws its answers.**
 
-- **Claude draws its answers.** Anything with shape (amounts, timelines, comparisons, architectures, plans) goes on the canvas as coloured text art, and the chat text points at it by number instead of repeating it.
-- **Builds fill in live.** For longer work Claude draws the parts first and redraws them as each one goes from waiting to in progress to built.
-- **Tool calls are named.** Each tool call appears as one short line saying what it does and how it ended.
-- **Pull requests stay in view.** A pull request opened in the session is pinned to a bar at the bottom with its status and checks.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3](https://img.shields.io/badge/python-3-blue.svg)
+![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)
 
-## Needs
+[Install](#install) · [Use](#use) · [How it works](#how-it-works) · [What it does on your machine](#what-it-does-on-your-machine)
 
-- [herdr](https://herdr.dev) (the pane is a herdr split; outside herdr the plugin does nothing)
-- `python3` on the PATH (standard library only)
-- the `claude` command on the PATH (a small Haiku worker names the tool calls)
-- optional: the `gh` command, signed in, for the pull request bar
+</div>
+
+```
+ 23  Canvas now runs from plugin                                  build
+
+                ╭─────────╮      ╭───────────╮      ╭──────────╮
+ 1 this session │ ✔ hooks │━━━━━▶│ ✔ draw    │━━━━━▶│ ✔ pane   │
+                ╰─────────╯      ╰───────────╯      ╰──────────╯
+
+ search  ████████████████ 797        ●━━━━━●━━━━━◐┄┄┄┄┄○
+ listing ████████ 415                plan  build test  ship
+```
+
+sidecanvas opens a pane next to each Claude Code session in [herdr](https://herdr.dev). The canvas holds the slides; the chat is the narration.
+
+## Features
+
+- **Drawn answers.** Amounts, timelines, comparisons, architectures and plans go on the canvas as coloured, animated text art. The chat points at each drawing by number and does not repeat it.
+- **Live builds.** For longer work Claude draws the parts first, then redraws them as each one goes from waiting to in progress to built.
+- **Named tool calls.** Each tool call shows as one short line: what it does and how it ended.
+- **Pull requests in view.** A pull request opened in the session is pinned to a bar with its status and checks.
 
 ## Install
 
-At the prompt of a Claude Code session in a terminal:
-
-```
-/plugin install sidecanvas --marketplace pkobielak/sidecanvas
-```
-
-Answer `y` to add the marketplace, then choose a scope. From a shell:
+You need [herdr](https://herdr.dev), `python3` and the `claude` command on your PATH. The `gh` command is optional and feeds the pull request bar.
 
 ```
 claude plugin install sidecanvas --marketplace pkobielak/sidecanvas
 ```
 
-Start a new Claude Code session inside herdr; the canvas opens to its right.
+Start a new Claude Code session inside herdr. The canvas opens to its right.
 
 ## Use
 
 | Do this | To |
 |---|---|
-| `/sidecanvas:canvas off` | close the pane and get complete text answers (for example when reading on a phone) |
-| `/sidecanvas:canvas on` | bring the pane back; earlier drawings are kept |
-| mouse wheel, `↑` `↓`, `PgUp` `PgDn`, `g` `G` in the pane | scroll the canvas |
+| `/sidecanvas:canvas off` | close the pane and get complete text answers |
+| `/sidecanvas:canvas on` | bring the pane back, with earlier drawings kept |
+| mouse wheel, `↑` `↓`, `PgUp` `PgDn`, `g` `G` | scroll the canvas |
 
-## Updates
-
-Every push to this repository is a new version. To get it:
+**Update:** every push to this repository is a new version.
 
 ```
 claude plugin update sidecanvas@sidecanvas
 ```
 
-or turn on auto-update once: `/plugin`, then Marketplaces, then `sidecanvas`. Claude Code then updates the plugin by itself a few minutes into a session; the new version loads at the next launch or after `/reload-plugins`.
+Or turn on auto-update once: `/plugin`, then Marketplaces, then `sidecanvas`. An open canvas switches to the new version by itself.
 
-## Remove
+**Remove:**
 
 ```
 claude plugin uninstall sidecanvas@sidecanvas
 ```
 
-## What it does on your machine
-
-- **Hooks.** It records each prompt, tool call and turn end of your sessions to a file next to the session's transcript (`<session>.canvas-events`), and paints from a second file (`<session>.canvas`). Nothing leaves your machine except what the next two points name.
-- **A Haiku worker.** The pane runs `claude -p` with the Haiku model to name tool calls. Clipped tool inputs and results are sent to it, which uses your Claude usage. Set `CANVAS_MODEL` to use another model.
-- **GitHub.** With `gh` installed, the pane asks GitHub once a minute for the status of pull requests opened in the session.
-- **Its own draw tool is approved for you.** The plugin ships a `draw` tool that only writes to the session's canvas file, and a hook that approves that one tool so you are not asked on every drawing.
-- **Extra context.** The drawing rules are added to each session once (roughly 1,700 tokens) and one short line to each prompt.
-
 ## How it works
 
-One file, `canvas.py`, does everything:
+One file, `canvas.py`, Python standard library only.
 
 | Part | Role |
 |---|---|
 | `hook` | records session events; opens the pane when a session starts |
-| `instruct`, `width`, `nudge`, `gate` | tell the model the rules, the pane's width, when a build drawing went stale, and send it back when a long answer has no drawing |
+| `instruct`, `width`, `nudge`, `gate` | give the model the drawing rules and the pane's width, and send it back when a drawing is missing or out of date |
 | `mcp` | serves the `draw` tool |
 | `live` | runs in the pane: names tool calls and paints the canvas |
 
 Run `python3 canvas.py selftest` after changing it.
 
-## Licence
+## What it does on your machine
 
-MIT
+- **Records your sessions locally.** Prompts, tool calls and turn ends go to files next to each session's transcript (`<session>.canvas-events`, `<session>.canvas`).
+- **Runs a Haiku worker.** The pane runs `claude -p` with the Haiku model to name tool calls. Clipped tool inputs and results are sent to it, which counts against your Claude usage. Set `CANVAS_MODEL` to use another model.
+- **Asks GitHub.** With `gh` installed, the pane checks once a minute the status of pull requests opened in the session.
+- **Approves its own draw tool.** A hook approves the plugin's `draw` tool, which only writes to the session's canvas file, so you are not asked on every drawing.
+- **Adds context.** The drawing rules are added to each session once (roughly 1,700 tokens), plus one short line per prompt.
+
+Nothing else leaves your machine.
+
+## License
+
+[MIT](LICENSE)
