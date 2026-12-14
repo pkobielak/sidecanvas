@@ -205,11 +205,12 @@ def codex_panes(cwd):
 
 
 def bind(ev):
-    # Claude Code hooks inherit herdr's variables. Codex runs hooks and tools from a background daemon without them,
-    # so a Codex session finds its pane by asking herdr which Codex pane in its folder shows the prompt just sent.
+    # Claude Code hooks inherit herdr's variables. Codex runs hooks and tools from a background daemon, whose herdr
+    # variables are missing or name the pane the daemon happened to start in, so a Codex session finds its pane by
+    # asking herdr which Codex pane in its folder shows the prompt just sent.
     global PANE
     sid = re.sub(r"[^\w-]", "", str(ev.get("session_id") or ev.get("sessionId") or ""))
-    if os.environ.get("HERDR_ENV") == "1" or not sid:
+    if not sid or not ("/.codex/" in str(ev.get("transcript_path")) or "sessionId" in ev):
         return PANE
     note = os.path.join(tempfile.gettempdir(), "sidecanvas-sid-" + sid)
     try:
@@ -360,7 +361,7 @@ def width_hook():
     except ValueError:
         ev = {}
     mine = re.sub(r"\.jsonl$", "", ev.get("transcript_path") or "") + ".canvas"
-    if bind(ev) and os.environ.get("HERDR_ENV") != "1" and ev.get("transcript_path") and read_state().get("canvas") != mine:
+    if bind(ev) and "/.codex/" in str(ev.get("transcript_path")) and read_state().get("canvas") != mine:
         # Codex tells its pane apart only by a prompt, so there the pane opens with the session's first prompt,
         # here and not in the background hook: the CANVAS line below must wait for the pane to be up
         open_pane(mine, ev.get("cwd") or os.getcwd())
@@ -393,7 +394,8 @@ def instruct():
     except ValueError:
         ev = {}
     # a Codex session has no pane yet at this point: a Codex pane in its folder is enough to hand over the rules
-    if (PANE or codex_panes(ev.get("cwd") if "/.codex/" in str(ev.get("transcript_path")) else None)) and not os.environ.get("CANVAS_RENDERER"):
+    codex = "/.codex/" in str(ev.get("transcript_path"))
+    if (codex_panes(ev.get("cwd")) if codex else PANE) and not os.environ.get("CANVAS_RENDERER"):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": INSTRUCT}}))
 
 
@@ -1235,6 +1237,18 @@ def selftest():
     assert not only_list(["   TOOL    CALLS", "────────────────", "1  search  797", "2  listing 415"])  # a table
     assert not only_list(good) and not only_list(["╭────────╮", "│✔ search│", "╰───┳────╯", "    ▼", "╭────────╮", "│○ tests │", "╰────────╯"])
     assert loose_ends(["╭───╮", "╰───╯", "  ┃", "╭───╮", "╰───╯"]) == []  # a connection may run from box edge to box edge
+    global PANE
+    keep, PANE = PANE, "wK:p3"  # a Codex daemon started inside some other herdr pane must not bind its sessions there
+    with tempfile.TemporaryDirectory() as d:
+        open(os.path.join(d, "sidecanvas-sid-abc"), "w").write("w9:p1")
+        tempfile.tempdir, old = d, tempfile.tempdir
+        try:
+            assert bind({"session_id": "abc", "transcript_path": "/u/.codex/sessions/r.jsonl"}) == "w9:p1"
+            assert bind({"sessionId": "abc"}) == "w9:p1"
+            PANE = "w1:p1"
+            assert bind({"session_id": "abc", "transcript_path": "/u/.claude/projects/x/abc.jsonl"}) == "w1:p1"  # Claude: herdr's variables
+        finally:
+            tempfile.tempdir, PANE = old, keep
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:  # a Codex session file: how each command ended
         f.write('{"payload":{"item":{"type":"CommandExecution","id":"exec-1","status":"failed","exit_code":1}}}\n{"payload":{"item":{"id":"exec-2","exit_code":0}}}\n'), f.flush()
         assert exit_code(f.name, "exec-1") == 1 and exit_code(f.name, "exec-2") == 0 and exit_code(f.name, "exec-3") == 0 and exit_code("/nope", "x") == 0
