@@ -12,16 +12,7 @@
 
 </div>
 
-```
- 23  Canvas now runs from plugin                                  build
-
-                ╭─────────╮      ╭───────────╮      ╭──────────╮
- 1 this session │ ✔ hooks │━━━━━▶│ ✔ draw    │━━━━━▶│ ✔ pane   │
-                ╰─────────╯      ╰───────────╯      ╰──────────╯
-
- search  ████████████████ 797        ●━━━━━●━━━━━◐┄┄┄┄┄○
- listing ████████ 415                plan  build test  ship
-```
+![A Claude Code session in herdr with the sidecanvas pane beside it: named tool calls, a flow, bars, a timeline and a live build](demo.png)
 
 sidecanvas opens a pane next to each Claude Code or Codex session in [herdr](https://herdr.dev). The canvas holds the slides; the chat is the narration.
 
