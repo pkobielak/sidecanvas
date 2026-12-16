@@ -197,7 +197,8 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	amp.on('tool.result', (event) => {
 		const thread = event.thread.id
 		if (!watched(thread)) return
-		const said = core('tool', { ...where(thread), id: event.toolUseID, phase: 'end', name: event.tool, ok: event.status === 'done', output: event.output ?? event.error, own: event.tool === DRAW })
+		const ok = event.status === 'done' && !(Number((event.output as any)?.exitCode) > 0) // a shell command that failed is still "done" to Amp
+		const said = core('tool', { ...where(thread), id: event.toolUseID, phase: 'end', name: event.tool, ok, output: event.output ?? event.error, own: event.tool === DRAW })
 		// the reminder to update a drawing that went stale rides on the next result that is plain text
 		const note = said.context ?? owed.get(thread)
 		if (!note) return
@@ -325,7 +326,7 @@ for line in sys.stdin:
 	assert(served.ok && (await served.text()).includes('<title>Canvas</title>'), 'the page is served')
 	assert(real.starts('a', 'Read', { path: 'README.md' }).action === 'allow' && real.starts('b', 'Read', { path: 'gone.md' }).action === 'allow', 'a tool call is let through')
 	await real.shows('two running calls', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null && t.calls[0].tool === 'Read' && t.calls[0].hint === 'README.md')
-	assert(real.ends('a', 'Read', { text: 'file' }) === undefined && real.ends('b', 'Read', undefined, 'error') === undefined, 'a result is left as it is')
+	assert(real.ends('a', 'Read', { text: 'file' }) === undefined && real.ends('b', 'shell_command', { output: 'cat: no such file', exitCode: 1 }) === undefined, 'a result is left as it is')
 	real.starts('c', 'todo_write', {})
 	await real.shows('how the calls ended, and the plan', ([t]) => t.calls[0].ok === true && t.calls[0].note === 'read' && t.calls[1].ok === false && t.calls[1].note === 'no such file' && t.chain?.nodes.length === 3)
 	const asked = readFileSync(join(cache, 'amp.asked'), 'utf8')

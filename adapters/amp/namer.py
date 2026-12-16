@@ -1,6 +1,7 @@
 """Names tool-call rows with a cheap model through Amp's own command, as Claude Code's namer does through `claude -p`:
 one long-lived `amp --execute` process that takes and gives stream JSON (see viewers/rows.py). Measured in an orb: about
-1.3s per answer once the process is warm, against 4 to 12s for a call through the plugin API (amp.ai.generate)."""
+1.5s per answer once the process is warm (2 to 3s without the low effort), against 4 to 12s for a call through the
+plugin API (amp.ai.generate). Amp shows the process as a thread of its own and archives it when the process ends."""
 import json, os
 
 MODEL = os.environ.get("CANVAS_AMP_MODEL", "anthropic/claude-haiku-5-5")
@@ -10,7 +11,8 @@ BRIEF = []  # amp takes no system prompt, so the prompt goes ahead of the first 
 def command(prompt):
     BRIEF[:] = [prompt]
     # a thread of its own, not the one this process was started from
-    return ["env", "-u", "AMP_THREAD_ID", "amp", "--execute", "--stream-json", "--stream-json-input", "--model", MODEL]
+    return ["env", "-u", "AMP_THREAD_ID", "amp", "--execute", "--stream-json", "--stream-json-input", "--title", "sidecanvas: names the canvas rows",
+            "--effort", "low", "--model", MODEL]
 
 
 def ask(p, text, state):
