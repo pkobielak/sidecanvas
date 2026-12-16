@@ -9,12 +9,13 @@
 // What is Amp's own:
 // - There is no context for a whole session, so the rules ride on a thread's first prompt.
 // - The screen is ours to serve: a small server in this process, shared as a portal, opened beside the transcript.
-//   The page says how wide it is. What it shows comes from `viewers/rows.py feed`, one process per thread, which
-//   names the rows with namer.py beside this file.
+//   The page says how wide it is. What it shows comes from `viewers/rows.py feed`, one process per thread.
+// - Rows are named by namer.py beside this file (a warm amp process, about 1.5s an answer), or by Claude Code's own
+//   namer (0.5s) where the human put a token for it into the orb's secrets: Amp keeps a linked subscription out of orbs.
 // - A go-back is a new turn started by the plugin; it is marked so that it is sent only once.
 // - The switch is the message "canvas off" or "canvas on". There is no pull request bar.
 import type { PluginAPI } from '@ampcode/plugin'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -53,14 +54,25 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	// up for as long as this process serves the page, and down while the canvas is switched off
 	const screen = (thread: string) => core('screen', { ...where(thread), up: !off(thread), cols: widths.get(thread) ?? COLS, pid: process.pid })
 
+	// whose namer: Claude Code's, when a token from `claude setup-token` is among the orb's secrets (the command is installed if missing)
+	const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? process.env.CC_OAUTH_TOKEN
+	const claude = async () => Bun.which('claude') ?? ((await Bun.spawn(['npm', 'install', '-g', '@anthropic-ai/claude-code'], { stdout: 'ignore', stderr: 'ignore' }).exited) === 0 && Bun.which('claude'))
+	const namer: Promise<string> = token ? claude().then((found) => (found ? 'claude-code' : 'amp'), () => 'amp') : Promise.resolve('amp')
+
 	// what the page shows: `rows.py feed` prints it, one line each time it changes
-	const feeds = new Map<string, { p: any; last: string }>()
+	const feeds = new Map<string, { p?: any; last: string }>()
 	const feed = (thread: string) => {
 		if (feeds.has(thread) || off(thread) || !known(thread)) return
-		const p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), 'amp'], { env: process.env, stdout: 'pipe', stderr: 'ignore' })
-		const f = { p, last: '' }
+		const f: { p?: any; last: string } = { last: '' }
 		feeds.set(thread, f)
 		;(async () => {
+			const whose = await namer
+			if (feeds.get(thread) !== f) return // switched off meanwhile
+			const p = (f.p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), whose], {
+				env: { ...process.env, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) },
+				stdout: 'pipe',
+				stderr: 'ignore',
+			}))
 			const decoder = new TextDecoder()
 			let rest = ''
 			for await (const chunk of p.stdout) {
@@ -75,7 +87,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 		if (on) rmSync(mark(thread, 'off'), { force: true })
 		else {
 			writeFileSync(mark(thread, 'off'), '')
-			feeds.get(thread)?.p.kill() // nothing is named while nobody looks
+			feeds.get(thread)?.p?.kill() // nothing is named while nobody looks
 			feeds.delete(thread)
 		}
 		server?.publish(thread, JSON.stringify({ off: !on }))
@@ -123,7 +135,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	}
 	amp.onDispose(() => {
 		server?.stop(true)
-		for (const f of feeds.values()) f.p.kill()
+		for (const f of feeds.values()) f.p?.kill()
 	})
 
 	const portals = new Map<string, string>()
@@ -239,12 +251,16 @@ def answer(e):
     if "stop" in e: return {"i": e["i"], "summary": "answered"}
     return {"i": e["i"], "note": "read" if e["ok"] else "no such file"}
 for line in sys.stdin:
-    text = json.loads(line)["message"]["content"][0]["text"]
+    text = json.loads(line)["message"]["content"]
+    text = text if isinstance(text, str) else text[0]["text"]
     open(sys.argv[0] + ".asked", "a").write(text + "\\n")
     said = "\\n".join(json.dumps(answer(json.loads(row))) for row in text.splitlines() if row.startswith('{"i"'))
-    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": said}], "stop_reason": "end_turn"}}), flush=True)
+    as_claude = {"type": "result", "result": said}
+    as_amp = {"type": "assistant", "message": {"content": [{"type": "text", "text": said}], "stop_reason": "end_turn"}}
+    print(json.dumps(as_claude if sys.argv[0].endswith("claude") else as_amp), flush=True)
 `)
 	chmodSync(join(cache, 'amp'), 0o755)
+	copyFileSync(join(cache, 'amp'), join(cache, 'claude')) // the same stand-in, answering as Claude Code's command does
 	process.env.PATH = cache + ':' + process.env.PATH
 
 	// a fake Amp around the plugin: what it registered, and a page that opens when the plugin asks for one
@@ -367,6 +383,13 @@ for line in sys.stdin:
 	real.end('narrower', '', 'cancelled')
 	const state = await real.shows('every turn ended', (turns) => turns.length === 5 && turns.every((t) => t.end) && turns[2].calls.length === 0)
 	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === (process.env.CANVAS_AMP_MODEL ?? 'anthropic/claude-haiku-5-5') && state.lat.length > 0, 'the page knows who named the rows and how fast')
+	// with a token for Claude Code among the secrets, its namer names the rows
+	process.env.CC_OAUTH_TOKEN = 'a-test-token'
+	const quick = load('T-claude')
+	await quick.turn('hello')
+	quick.starts('a', 'Read', { path: 'README.md' })
+	const named = await quick.shows('a row named by Claude Code', ([t]) => t.calls[0]?.draw?.label === 'reads README.md')
+	assert(named.model === (process.env.CANVAS_MODEL ?? 'haiku') && readFileSync(join(cache, 'claude.asked'), 'utf8').includes('"path": "README.md"'), 'the token switches the namer to Claude Code')
 	console.log('ok', real.page.url)
 	if (process.argv[3] !== 'keep') process.exit(0)
 	await real.turn('look')
