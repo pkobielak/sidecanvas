@@ -2,6 +2,7 @@
 """What a viewer shows beside the drawings: turns with a title and a summary, and one named row per tool call.
 
   rows.py feed <canvas_file> [adapter]   for a viewer that is not Python (the Amp page), see feed()
+  rows.py time <adapter>                 dev tool: how long that adapter's namer takes per answer, cold then warm
   rows.py selftest
 
 render_loop reads the session's events and writes what it learns to the canvas file; fold reads the canvas file into
@@ -337,7 +338,15 @@ def selftest():
 
 if __name__ == "__main__":
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
-    if cmd == "feed" and args:
+    if cmd == "time" and args:
+        worker, took = Worker(namer_of(args[0])), []
+        for k in range(1, 7):
+            t0 = time.time()
+            said = worker.ask(json.dumps({"i": k, "tool": "shell_command", "input": {"command": f"git log --oneline -{k + 2}"}}))
+            took.append(round(time.time() - t0, 1))
+        print(worker.model, took, said[:100].replace("\n", " "))
+        worker.stop()
+    elif cmd == "feed" and args:
         try:
             feed(*args[:2])
         except (BrokenPipeError, KeyboardInterrupt):
