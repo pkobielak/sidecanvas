@@ -24,7 +24,7 @@ const PORT = 4747
 const MARK = '[sidecanvas] '
 const DRAW = 'sidecanvas__draw'
 const SWITCH = /^\s*\/?canvas\s+(on|off)\s*$/i
-const MODEL = process.env.CANVAS_AMP_MODEL // the model that names rows, as provider/model; Amp's fast model when unset
+const MODEL = process.env.CANVAS_AMP_MODEL ?? 'anthropic/claude-haiku-5-5' // the model that names rows, as provider/model
 
 type Core = (message: string, msg: object) => any
 
@@ -55,18 +55,24 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 
 	// what the page shows: `rows.py feed` prints it line by line, and asks here for the names of the rows
 	const feeds = new Map<string, { p: any; last: string }>()
+	let model: string | undefined = MODEL // undefined: Amp's own fast model, once the named one turned out not to be allowed here
+	const generate = (request: { prompt: string; system: string; threadID: any }) =>
+		Promise.race([amp.ai.generate({ ...request, maxTokens: 2000, ...(model ? { model: model as any } : {}) }), Bun.sleep(30000).then(() => '')]) // the feed waits for every answer
 	const feed = (thread: string) => {
 		if (feeds.has(thread) || off(thread) || !known(thread)) return
-		const p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), MODEL ?? "Amp's fast model"], { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
+		const p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), model ?? "Amp's fast model"], { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
 		const f = { p, last: '' }
 		feeds.set(thread, f)
 		const name = async ({ ask, system }: { ask: string; system: string }) => {
-			let answer = ''
-			try {
-				answer = await amp.ai.generate({ prompt: ask, system, threadID: thread as any, maxTokens: 2000, ...(MODEL ? { model: MODEL as any } : {}) })
-			} catch (e) {
-				amp.logger.log('sidecanvas: no names for the rows:', String(e))
-			}
+			const request = { prompt: ask, system, threadID: thread }
+			const answer = await generate(request)
+				.catch((e) => {
+					if (!model) throw e
+					amp.logger.log(`sidecanvas: ${model} did not answer, asking Amp's fast model from now on:`, String(e))
+					model = undefined
+					return generate(request)
+				})
+				.catch((e) => (amp.logger.log('sidecanvas: no names for the rows:', String(e)), ''))
 			p.stdin.write(JSON.stringify({ answer }) + '\n') // it waits for an answer, even an empty one
 			p.stdin.flush()
 		}
@@ -244,7 +250,9 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 
 	// Amp's model, as far as a namer needs it: one answer for each event it is asked about
 	const named: string[] = []
-	const generate = async ({ prompt, system }: { prompt: string; system: string }) => {
+	let allowed = false
+	const generate = async ({ prompt, system, model }: { prompt: string; system: string; model?: string }) => {
+		if (model && !allowed) throw new Error('this workspace does not allow that model')
 		named.push(prompt)
 		assert(system.includes('one JSON object per line'), 'the namer gets its system prompt')
 		const answer = (e: any) =>
@@ -335,7 +343,7 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	const served = await fetch(real.page.url)
 	assert(served.ok && (await served.text()).includes('<title>Canvas</title>'), 'the page is served')
 	assert(real.starts('a', 'Read', { path: 'README.md' }).action === 'allow' && real.starts('b', 'Read', { path: 'gone.md' }).action === 'allow', 'a tool call is let through')
-	await real.shows('two running calls', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null)
+	await real.shows('two running calls', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null && t.calls[0].tool === 'Read' && t.calls[0].hint === 'README.md')
 	assert(real.ends('a', 'Read', { text: 'file' }) === undefined && real.ends('b', 'Read', undefined, 'error') === undefined, 'a result is left as it is')
 	real.starts('c', 'todo_write', {})
 	await real.shows('how the calls ended, and the plan', ([t]) => t.calls[0].ok === true && t.calls[0].note === 'read' && t.calls[1].ok === false && t.calls[1].note === 'no such file' && t.chain?.nodes.length === 3)
@@ -371,7 +379,7 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	assert((await real.turn('narrower')).message.content.startsWith('CANVAS on, 72 columns'), 'a page that changes its width says so')
 	real.end('narrower', '', 'cancelled')
 	const state = await real.shows('every turn ended', (turns) => turns.length === 5 && turns.every((t) => t.end) && turns[2].calls.length === 0)
-	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === "Amp's fast model" && state.lat.length > 0, 'the page knows who named the rows and how fast')
+	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === "Amp's fast model" && state.lat.length > 0, 'the page knows how fast the rows were named, and that the model which was not allowed gave way to Amp\'s own')
 	console.log('ok', real.page.url)
 	if (process.argv[3] !== 'keep') process.exit(0)
 	await real.turn('look')

@@ -80,9 +80,10 @@ function clock(){return Date.now()/1000+skew}  // the session's clock, not this 
 function secs(x){return (+x).toFixed(1)+'s'}
 function turn(t,isLast){
   var now=clock(),failed=0,h='<div class="th">━━ turn '+esc(t.n)+' · <b>'+esc(t.title||'…')+'</b><i></i></div>'
-  var edges=(t.calls||[]).filter(function(c){return c.draw})  // a call shows once it has a name
+  // a call shows at once, by its tool and what it acts on, until the namer has said it better; draw false: it is shown as a plan
+  var edges=(t.calls||[]).filter(function(c){return c.draw||(c.draw==null&&c.tool)})
   edges.forEach(function(c,k){
-    var d=c.draw,st=c.end!=null?(c.ok?'ok':'fail'):isLast&&t.end==null?'active':'gone'  // no result and the turn moved on: interrupted
+    var d=c.draw||{to:c.tool,label:c.hint,color:'grey'},st=c.end!=null?(c.ok?'ok':'fail'):isLast&&t.end==null?'active':'gone'  // no result and the turn moved on: interrupted
     failed+=st=='fail'
     var status=st=='active'?'<span class="st" data-t="'+(+c.t)+'"></span>':st=='ok'?'✔ '+esc(c.note||secs(c.end-c.t)):st=='fail'?'✖ '+esc(c.note||'failed'):'⊘ no result'
     h+='<div class="call '+st+'" style="--c:'+(tint(String(d.color))||'#bcbcbc')+'"><div class="lab"><u>'+(k?'┃':' ')+'</u>  '+esc(d.label)+'</div>'+

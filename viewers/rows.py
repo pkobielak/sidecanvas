@@ -125,6 +125,14 @@ class Piped:
         return reply
 
 
+def hint(given):
+    # what a call acts on, for a viewer that shows the call before it is named: the first plain value of its input
+    for v in given.values() if isinstance(given, dict) else [given]:
+        if isinstance(v, (str, int, float)) and not isinstance(v, bool) and str(v).strip():
+            return clip(" ".join(str(v).split()), 80)
+    return ""
+
+
 def render_loop(canvas, events, worker=None):
     # worker: what names the rows, anything with ask(text) and model; None for a canvas of drawings only
     done_ops = load(canvas)
@@ -170,7 +178,7 @@ def render_loop(canvas, events, worker=None):
                     n += 1
                     calls[tid] = n
                     turn_of[n] = turn
-                    facts.append({"op": "call", "id": n, "t": t, "tid": tid})
+                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": clip(str(ev.get("name") or ""), 40), "hint": hint(ev.get("input"))})
                     asks.append({"i": n, "tool": ev.get("name"), "input": clip(ev.get("input"), 3000 if ev.get("long") else 300)})
                     if tid in early:
                         lines.insert(0, early.pop(tid))
@@ -233,7 +241,7 @@ def fold(ops):
                 new(o["n"], o["t"])
             elif op == "call":
                 turn = turns[-1] if turns else new()
-                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None}
+                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "hint": o.get("hint")}
                 home[o["id"]] = turn
                 turn["calls"].append(calls[o["id"]])
             elif op == "done":
@@ -312,17 +320,18 @@ def selftest():
                     time.sleep(0.02)
                 return [o for o in load(path) if o.get("op") != "pos"]
 
-            pre, post = {"kind": "tool-start", "name": "Read"}, {"kind": "tool-end", "ok": True}
+            pre, post = {"kind": "tool-start", "name": "Read", "input": {"n": True, "path": " a\n file "}}, {"kind": "tool-end", "ok": True}
+            called = {"op": "call", "tool": "Read", "hint": "a file"}  # what a viewer can show of a call before it has a name
             idle, ask = {"kind": "turn-end", "aborted": True}, {"t": 1, "kind": "prompt"}
             got = rendered("a.canvas", [], [ask, {**post, "t": 2, "id": "a"}, {**pre, "t": 2, "id": "a"}, {**idle, "t": 3}, {**idle, "t": 4}],
                            '{"i":[1],"title":"no"} {"i":1,"title":"T"}', "title")
             # a result recorded before its call still ends it; a turn left without an answer ends once the agent is idle; an answer with a broken i is skipped
-            assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "call", "id": 2, "t": 2, "tid": "a"}, {"op": "done", "id": 2, "t": 2, "ok": True},
+            assert got == [{"op": "turn", "n": 1, "t": 1}, {**called, "id": 2, "t": 2, "tid": "a"}, {"op": "done", "id": 2, "t": 2, "ok": True},
                            {"op": "end", "n": 1, "t": 3}, {"op": "title", "n": 1, "text": "T"}], got
             # a viewer that stopped in the middle of a batch: its facts are not written twice, and a call it saw start still gets its result
             first = [ask, {**pre, "t": 2, "id": "a"}]
             mark = {"op": "pos", "off": sum(len(json.dumps(e, ensure_ascii=False).encode()) + 1 for e in first), "i": 2}
-            left = [{"op": "turn", "n": 1, "t": 1}, {"op": "call", "id": 2, "t": 2, "tid": "a"}, mark, {"op": "call", "id": 3, "t": 3, "tid": "b"}]
+            left = [{"op": "turn", "n": 1, "t": 1}, {**called, "id": 2, "t": 2, "tid": "a"}, mark, {**called, "id": 3, "t": 3, "tid": "b"}]
             got = rendered("b.canvas", left, first + [{**pre, "t": 3, "id": "b"}, {**post, "t": 4, "id": "a"}], "", "done")
             assert got == [o for o in left if o is not mark] + [{"op": "done", "id": 2, "t": 4, "ok": True}], got
             # the model's last message ends the turn and is summed up; without a namer there are turns and no rows
@@ -356,7 +365,7 @@ def selftest():
                     p.stdin.flush()
                 elif o["turns"] and o["turns"][0]["title"] and o["model"] == "m":
                     break
-            assert o["turns"][0]["title"] == "Greeting" and o["turns"][0]["calls"][0]["draw"]["to"] == "📄 files" and o["now"] > 2
+            assert o["turns"][0]["title"] == "Greeting" and o["turns"][0]["calls"][0]["draw"]["to"] == "📄 files" and o["turns"][0]["calls"][0]["tool"] == "Read" and o["now"] > 2
         finally:
             p.kill()
     print("ok")
