@@ -11,5 +11,22 @@
     "canvas",
     "visual",
     "hooks"
-  ]
+  ],
+  "commands": {
+    "canvas": {
+      "source": "./adapters/claude-code/canvas.md",
+      "description": "Turn the canvas pane off (complete text answers) or back on (present on the canvas)",
+      "argumentHint": "on | off"
+    }
+  },
+  "hooks": "./adapters/claude-code/hooks.json",
+  "mcpServers": {
+    "canvas": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py",
+        "mcp"
+      ]
+    }
+  }
 }

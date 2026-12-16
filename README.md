@@ -44,6 +44,10 @@ codex plugin add sidecanvas@sidecanvas
 
 Start `codex` inside herdr. Codex asks you to review the plugin's hooks: trust the ones whose source is `sidecanvas@sidecanvas`. It asks again after every update of the plugin, because it ties its trust to the plugin's contents. The canvas opens with your first prompt.
 
+### Amp (proof of concept)
+
+In [Amp](https://ampcode.com)'s web app the canvas is a page in the thread's Portal tab. Amp loads the plugin from `.amp/plugins/` when a thread runs on this repository; it is not yet packaged for other projects. It shows drawings only: no named tool calls and no on/off switch.
+
 ## Use
 
 | Do this | To |
@@ -52,7 +56,7 @@ Start `codex` inside herdr. Codex asks you to review the plugin's hooks: trust t
 | `/sidecanvas:canvas on` (Codex: the message `canvas on`) | bring the pane back, with earlier drawings kept |
 | mouse wheel, `↑` `↓`, `PgUp` `PgDn`, `g` `G` | scroll the canvas |
 
-**Update:** every push to this repository is a new version.
+**Update:** every push to this repository is a new version. Restart open sessions after an update; a session that was open during it may lose its canvas until then.
 
 ```
 claude plugin update sidecanvas@sidecanvas
@@ -68,20 +72,29 @@ claude plugin uninstall sidecanvas@sidecanvas
 
 ## How it works
 
-One file, `canvas.py`, Python standard library only.
+Python standard library only; the Amp adapter is TypeScript, as Amp requires.
 
 | Part | Role |
 |---|---|
-| `hook` | records session events; opens the pane when a session starts |
-| `instruct`, `width`, `nudge`, `gate` | give the model the drawing rules and the pane's width, and send it back when a drawing is missing or out of date |
-| `mcp` | serves the `draw` tool |
-| `live` | runs in the pane: names tool calls and paints the canvas |
+| `core/` | the canvas itself: the drawing rules, the checks a drawing must pass, when the model is sent back, a session's files. It knows no harness and no screen |
+| `viewers/` | what shows a session's canvas: `terminal.py` paints it in a pane and names tool calls, `herdr.py` opens and finds that pane, `web.html` is the page for Amp |
+| `adapters/` | one folder per harness with its screen: `claude-code`, `codex`, `amp`. An adapter translates its harness's events into the core's messages and the answers back |
+| `canvas.py` | the command line over `core/` |
 
-Run `python3 canvas.py selftest` after changing it.
+An adapter and the core exchange six messages (`rules`, `screen`, `prompt`, `draw`, `tool`, `turn-end`) and nothing else. The contract is written at the top of [`core/protocol.py`](core/protocol.py). To add a harness, add a folder to `adapters/`.
+
+Run `tests/run` after a change. It runs every part's self-check and replays one scripted session (`tests/session.json`) through each adapter, which must translate it into the same messages.
+
+By hand, inside the session's herdr pane:
+
+| Command | Does |
+|---|---|
+| `python3 viewers/terminal.py view <session>.canvas` | shows an old session's canvas |
+| `python3 viewers/herdr.py pr <url>` | puts a pull request on the bottom bar |
 
 ## What it does on your machine
 
-- **Records your sessions locally.** Prompts, tool calls and turn ends go to files next to each session's transcript (`<session>.canvas-events`, `<session>.canvas`).
+- **Records your sessions locally.** Prompts, tool calls and turn ends go to files next to each session's transcript (`<session>.canvas-events`, `<session>.canvas`); in Amp, to the plugin's cache folder.
 - **Runs a worker that names tool calls.** Beside Claude Code the pane runs `claude -p` with the Haiku model; beside Codex it keeps one `codex app-server` thread with `gpt-6-luna` at medium effort. Clipped tool inputs and results are sent to it, which counts against your Claude or Codex usage. Set `CANVAS_MODEL` (Claude Code) or `CANVAS_CODEX_MODEL` (Codex) to use another model.
 - **Asks herdr which pane a Codex session is in.** Codex runs hooks from a background process that does not know its pane, so the plugin looks for the Codex pane in the session's folder that shows the prompt just sent.
 - **Asks GitHub.** With `gh` installed, the pane checks once a minute the status of pull requests opened in the session.

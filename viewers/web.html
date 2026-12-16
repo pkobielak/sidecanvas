@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Canvas</title>
+<style>
+body{margin:0;padding:14px 16px 30vh;background:#16161a;color:#bcbcbc;line-height:normal;
+  font-family:ui-monospace,"SF Mono",Menlo,"Cascadia Mono","DejaVu Sans Mono",monospace;
+  font-size:min(14px,calc((100vw - 32px)/(__COLS__*.61)))}
+.pic{margin:0 0 1.4em}
+.head{color:#eee;font-weight:bold}
+.head i{color:#585858;font-style:normal;font-weight:normal}
+pre{margin:.3em 0 0;font:inherit;font-variant-ligatures:none}
+.w2{display:inline-block;width:2ch;line-height:1}
+.t-b{font-weight:bold}
+.t-dim{color:#585858}
+.t-working,.t-pulse{font-weight:bold;animation:pulse 1.2s linear infinite}
+.t-working *,.t-pulse *{color:inherit!important}
+@keyframes pulse{0%,100%{color:#ffaf00}25%,75%{color:#ffd75f}50%{color:#ffffaf}}
+.fresh .t-grow{display:inline-block;animation:grow 1.2s linear both}
+@keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
+.fresh .t-new{animation:flash .7s steps(1) 11}
+@keyframes flash{0%{filter:brightness(2.4)}50%{filter:none}}
+#state{position:fixed;right:10px;bottom:8px;color:#585858;font-size:11px}
+</style>
+<div id="pics"></div><div id="state"></div>
+<script>
+var NAMED={orange:'#ffaf00',blue:'#5fafff',green:'#87d787',purple:'#af87ff',cyan:'#5fd7d7',yellow:'#ffd75f',pink:'#ff87af',grey:'#bcbcbc',white:'#eeeeee',red:'#ff5f5f'}
+var seen=null
+// as canvas.py's TAG: anything else in angle brackets is text (List<str>, <html>)
+var TAG=new RegExp('(</?(?:(?:on-)?(?:'+Object.keys(NAMED).join('|')+'|#[0-9a-f]{6})|b|dim|grow|new|working|pulse)>)')
+function tint(n){return /^#[0-9a-f]{6}$/.test(n)?n:NAMED[n]}
+// drawings come from a model: everything is escaped; an emoji takes exactly 2 columns, as the rules promise
+function text(s){
+  return s.replace(/[&<>]/g,function(c){return '&#'+c.charCodeAt(0)+';'})
+    .replace(/(\p{Emoji_Presentation}|[^\x00-\x7f]️|[0-9#*]️⃣)/gu,'<span class="w2">$1</span>')
+}
+function row(line){
+  var out='',open=0
+  line.split(TAG).forEach(function(part,k){
+    if(k%2==0){out+=text(part);return}
+    if(part[1]=='/'){if(open){out+='</span>';open--}return}
+    var t=part.slice(1,-1),bg=t.slice(0,3)=='on-'&&tint(t.slice(3)),fg=tint(t)
+    out+='<span'+(bg?' style="background:'+bg+';color:#000;font-weight:bold"':fg?' style="color:'+fg+'"':' class="t-'+t.replace(/#/g,'')+'"')+'>'
+    open++
+  })
+  while(open-->0)out+='</span>'
+  return out
+}
+function show(pics){
+  var first=!seen
+  seen=seen||{}
+  document.getElementById('pics').innerHTML=pics.length?pics.map(function(p){
+    var fresh=!first&&!seen[p.id]
+    seen[p.id]=1
+    return '<div class="pic'+(fresh?' fresh':'')+'"><div class="head">◆ '+(p.num==null?'':p.num+' · ')+text(String(p.title||'picture'))+
+      '<i>  '+text(String(p.form||''))+'</i></div><pre>'+(p.art||[]).map(function(a){return row(String(a))}).join('\n')+'</pre></div>'
+  }).join(''):'<div class="head"><i>No drawings yet.</i></div>'
+  scrollTo(0,document.body.scrollHeight)
+}
+function connect(){
+  var state=document.getElementById('state')
+  var ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws'+location.search)
+  ws.onopen=function(){state.textContent=''}
+  ws.onmessage=function(e){show(JSON.parse(e.data))}
+  // Amp closes portal WebSockets at each of its deploys
+  ws.onclose=function(){state.textContent='reconnecting…';setTimeout(connect,1500)}
+}
+connect()
+</script>

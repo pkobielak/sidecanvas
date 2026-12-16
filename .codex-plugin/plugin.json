@@ -7,7 +7,12 @@
   },
   "repository": "https://github.com/pkobielak/sidecanvas",
   "license": "MIT",
-  "keywords": ["herdr", "canvas", "visual", "hooks"],
+  "keywords": [
+    "herdr",
+    "canvas",
+    "visual",
+    "hooks"
+  ],
   "mcpServers": "./.codex-plugin/mcp.json",
-  "hooks": "./hooks/hooks.json"
+  "hooks": "./adapters/codex/hooks.json"
 }

@@ -1,12 +1,12 @@
 {
-  "description": "sidecanvas: record the session for the canvas pane and keep the model presenting on it",
+  "description": "sidecanvas: tell the canvas what happens in the session and keep the model presenting on it",
   "hooks": {
     "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" session-start",
             "timeout": 20,
             "async": true
           }
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" instruct",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" rules",
             "timeout": 10
           }
         ]
@@ -27,17 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
-            "timeout": 20,
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" width",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" prompt",
             "timeout": 15
           }
         ]
@@ -48,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" tool-start",
             "timeout": 20,
             "async": true
           }
@@ -59,8 +49,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"permissionDecisionReason\": \"sidecanvas draws on its own canvas file\"}}'",
-            "timeout": 5
+            "timeout": 5,
+            "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"permissionDecisionReason\": \"sidecanvas draws on its own canvas file\"}}'"
           }
         ]
       }
@@ -70,18 +60,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
-            "timeout": 20,
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" nudge",
-            "timeout": 5
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" tool-end",
+            "timeout": 10
           }
         ]
       }
@@ -91,7 +71,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" tool-fail",
             "timeout": 20,
             "async": true
           }
@@ -103,17 +83,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
-            "timeout": 20,
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" gate",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" stop",
             "timeout": 10
           }
         ]
@@ -124,7 +94,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" stop-fail",
             "timeout": 20,
             "async": true
           }
@@ -137,7 +107,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" idle",
             "timeout": 20,
             "async": true
           }
@@ -149,7 +119,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/canvas.py\" hook",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" idle",
             "timeout": 20,
             "async": true
           }

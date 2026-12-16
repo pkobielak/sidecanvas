@@ -1,0 +1,16 @@
+[
+  {"message": "rules", "in": {},
+   "out": {"text": "THE RULES", "tool": {"name": "draw", "description": "Put a drawing on the canvas.", "inputSchema": {"type": "object"}}}},
+  {"message": "prompt", "in": {"text": "Compare three caches"},
+   "out": {"context": "CANVAS on, 100 columns."}},
+  {"message": "draw", "in": {"form": "flow", "title": "A list", "art": "- one\n- two\n- three"},
+   "out": {"ok": false, "text": "NOT drawn: this is a list of text lines, not a picture."}},
+  {"message": "draw", "in": {"form": "flow", "title": "Caches", "art": "A ━▶ B"},
+   "out": {"ok": true, "text": "drawn as drawing 1"}},
+  {"message": "draw", "in": {"form": "flow", "title": "Caches", "art": "A ━▶ C", "redraw": 1},
+   "out": {"ok": true, "text": "redrawn: drawing 1"}},
+  {"message": "turn-end", "in": {"text": "A long answer with shape and no drawing."},
+   "out": {"go_back": "Draw it."}},
+  {"message": "turn-end", "in": {"text": "Done.", "again": true},
+   "out": {}}
+]

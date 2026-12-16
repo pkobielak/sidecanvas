@@ -3,7 +3,7 @@
     "canvas": {
       "command": "python3",
       "args": [
-        "./canvas.py",
+        "./adapters/codex/adapter.py",
         "mcp"
       ],
       "cwd": ".",
