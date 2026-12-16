@@ -56,7 +56,7 @@ In [Amp](https://ampcode.com)'s web app the canvas is a page in the thread's Por
 
 The Portal tab opens with a thread's first prompt, and a `Canvas` button above the composer opens it on any screen. It shows what the pane shows, without the pull request bar.
 
-**Faster row names.** By default the rows are named through Amp itself, in about 1.5 seconds each. Amp keeps a linked Claude subscription out of orbs, so for the half second you get locally, put a token of your own there: run `claude setup-token` on your machine and save the result as a secret named `CC_OAUTH_TOKEN` (or `CLAUDE_CODE_OAUTH_TOKEN`) for your orbs. The plugin then installs the `claude` command in the orb if it is missing and names rows with it. Everything that runs in the orb can read that secret.
+**Named tool calls need a token.** Amp keeps a linked Claude subscription out of orbs, so the namer cannot use it. Run `claude setup-token` on your machine and save the result as a secret named `CC_OAUTH_TOKEN` for your orbs. The plugin then installs the `claude` command in the orb if it is missing and names rows with it, as fast as on a laptop. Everything that runs in the orb can read that secret. Without it the canvas shows drawings and turns only.
 
 ## Use
 
@@ -105,7 +105,7 @@ By hand, inside the session's herdr pane:
 ## What it does on your machine
 
 - **Records your sessions locally.** Prompts, tool calls and turn ends go to files next to each session's transcript (`<session>.canvas-events`, `<session>.canvas`); in Amp, to the plugin's cache folder.
-- **Runs a worker that names tool calls.** Beside Claude Code the pane runs `claude -p` with the Haiku model; beside Codex it keeps one `codex app-server` thread with `gpt-6-luna` at medium effort; in Amp it keeps one `amp --execute` process with Claude Haiku and no tools, which shows up as a thread of its own, or runs `claude -p` as above when you gave the orb a token for it. Clipped tool inputs and results are sent to it, which counts against your Claude, Codex or Amp usage. Set `CANVAS_MODEL` (Claude Code), `CANVAS_CODEX_MODEL` (Codex) or `CANVAS_AMP_MODEL` (Amp, as `provider/model`) to use another model.
+- **Runs a worker that names tool calls.** Beside Claude Code the pane runs `claude -p` with the Haiku model; beside Codex it keeps one `codex app-server` thread with `gpt-6-luna` at medium effort; in Amp it runs the same `claude -p` in the orb, with the token you gave it. Clipped tool inputs and results are sent to it, which counts against your Claude, Codex or Amp usage. Set `CANVAS_MODEL` (Claude Code), `CANVAS_CODEX_MODEL` (Codex) or `CANVAS_AMP_MODEL` (Amp, as `provider/model`) to use another model.
 - **Asks herdr which pane a Codex session is in.** Codex runs hooks from a background process that does not know its pane, so the plugin looks for the Codex pane in the session's folder that shows the prompt just sent.
 - **Asks GitHub.** With `gh` installed, the pane checks once a minute the status of pull requests opened in the session. Not in Amp.
 - **Serves the page in Amp.** The plugin runs a small web server in the thread's orb and shares it through Amp's portal, which only people who can open the thread can reach.

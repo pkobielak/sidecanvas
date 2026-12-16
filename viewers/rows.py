@@ -313,13 +313,6 @@ def selftest():
             Worker.start, Worker.ask = real
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
-    # Amp's namer: the prompt rides on the first ask, and an answer is the model's text once it stops calling tools
-    amp = namer_of("amp")
-    line = lambda kind, stop, text: json.dumps({"type": kind, "message": {"content": [{"type": "text", "text": text}], "stop_reason": stop}}) + "\n"
-    p = type("P", (), {"stdin": io.StringIO(), "stdout": io.StringIO("junk\n" + line("user", None, "echo") + line("assistant", "tool_use", "wait") + line("assistant", "end_turn", "one") + line("assistant", "end_turn", "two"))})
-    assert amp.command("PROMPT")[-2:] == ["--model", amp.MODEL] and json.load(open(amp.SETTINGS)) == {"amp.tools.disable": ["*"]} and amp.ask(p, "events", state := {}) == "one" and amp.ask(p, "more", state) == "two" and amp.ask(p, "none", state) == ""
-    sent = [json.loads(x)["message"]["content"][0]["text"] for x in p.stdin.getvalue().splitlines()]
-    assert sent[0].startswith("PROMPT\n") and sent[0].endswith("\nevents") and sent[1:] == ["more", "none"]
     # feed, as the Amp adapter runs it; here without a namer, so with turns and no rows
     with tempfile.TemporaryDirectory() as d:
         cv = os.path.join(d, "s.canvas")

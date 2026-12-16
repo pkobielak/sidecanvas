@@ -10,12 +10,13 @@
 // - There is no context for a whole session, so the rules ride on a thread's first prompt.
 // - The screen is ours to serve: a small server in this process, shared as a portal, opened beside the transcript.
 //   The page says how wide it is. What it shows comes from `viewers/rows.py feed`, one process per thread.
-// - Rows are named by namer.py beside this file (a warm amp process, about 1.5s an answer), or by Claude Code's own
-//   namer (0.5s) where the human put a token for it into the orb's secrets: Amp keeps a linked subscription out of orbs.
+// - Rows are named by Claude Code's namer, as on a laptop (0.5s an answer; through Amp's own models it took 1.5s to 12s).
+//   Amp keeps a linked subscription out of orbs, so the human puts a token for it into the orb's secrets, as
+//   CC_OAUTH_TOKEN. Without it the canvas shows drawings and turns, and no rows.
 // - A go-back is a new turn started by the plugin; it is marked so that it is sent only once.
 // - The switch is the message "canvas off" or "canvas on". There is no pull request bar.
 import type { PluginAPI } from '@ampcode/plugin'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -54,10 +55,10 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	// up for as long as this process serves the page, and down while the canvas is switched off
 	const screen = (thread: string) => core('screen', { ...where(thread), up: !off(thread), cols: widths.get(thread) ?? COLS, pid: process.pid })
 
-	// whose namer: Claude Code's, when a token from `claude setup-token` is among the orb's secrets (the command is installed if missing)
-	const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? process.env.CC_OAUTH_TOKEN
+	// the namer is Claude Code's, given a token from `claude setup-token` among the orb's secrets; the command is installed if missing
+	const token = process.env.CC_OAUTH_TOKEN
 	const claude = async () => Bun.which('claude') ?? ((await Bun.spawn(['npm', 'install', '-g', '@anthropic-ai/claude-code'], { stdout: 'ignore', stderr: 'ignore' }).exited) === 0 && Bun.which('claude'))
-	const namer: Promise<string> = token ? claude().then((found) => (found ? 'claude-code' : 'amp'), () => 'amp') : Promise.resolve('amp')
+	const namer: Promise<string[]> = token ? claude().then((found) => (found ? ['claude-code'] : []), () => []) : Promise.resolve([])
 
 	// what the page shows: `rows.py feed` prints it, one line each time it changes
 	const feeds = new Map<string, { p?: any; last: string }>()
@@ -68,7 +69,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 		;(async () => {
 			const whose = await namer
 			if (feeds.get(thread) !== f) return // switched off meanwhile
-			const p = (f.p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), whose], {
+			const p = (f.p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), ...whose], {
 				env: { ...process.env, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) },
 				stdout: 'pipe',
 				stderr: 'ignore',
@@ -239,11 +240,11 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 		if (!ok) throw new Error('selftest: ' + what)
 	}
 	const cache = mkdtempSync(join(tmpdir(), 'sidecanvas-amp-'))
-	// a stand-in for the amp command: the Portal link is this machine's port, and as the namer it answers each event by rule
-	writeFileSync(join(cache, 'amp'), `#!/usr/bin/env python3
+	// stand-ins on the PATH. For the amp command: the Portal link is this machine's port
+	writeFileSync(join(cache, 'amp'), '#!/bin/sh\necho "http://localhost:$3"\n')
+	// for the claude command, as the namer runs it: it answers each event by rule
+	writeFileSync(join(cache, 'claude'), `#!/usr/bin/env python3
 import sys, json
-if sys.argv[1] == "orb":
-    sys.exit(print("http://localhost:" + sys.argv[3]))
 def answer(e):
     if "prompt" in e: return {"i": e["i"], "title": "Said hello"}
     if e.get("tool") == "todo_write": return {"i": e["i"], "chain": ["plan", "build", "check"], "at": 1}
@@ -252,15 +253,11 @@ def answer(e):
     return {"i": e["i"], "note": "read" if e["ok"] else "no such file"}
 for line in sys.stdin:
     text = json.loads(line)["message"]["content"]
-    text = text if isinstance(text, str) else text[0]["text"]
     open(sys.argv[0] + ".asked", "a").write(text + "\\n")
-    said = "\\n".join(json.dumps(answer(json.loads(row))) for row in text.splitlines() if row.startswith('{"i"'))
-    as_claude = {"type": "result", "result": said}
-    as_amp = {"type": "assistant", "message": {"content": [{"type": "text", "text": said}], "stop_reason": "end_turn"}}
-    print(json.dumps(as_claude if sys.argv[0].endswith("claude") else as_amp), flush=True)
+    print(json.dumps({"type": "result", "result": "\\n".join(json.dumps(answer(json.loads(row))) for row in text.splitlines())}), flush=True)
 `)
 	chmodSync(join(cache, 'amp'), 0o755)
-	copyFileSync(join(cache, 'amp'), join(cache, 'claude')) // the same stand-in, answering as Claude Code's command does
+	chmodSync(join(cache, 'claude'), 0o755)
 	process.env.PATH = cache + ':' + process.env.PATH
 
 	// a fake Amp around the plugin: what it registered, and a page that opens when the plugin asks for one
@@ -333,7 +330,16 @@ for line in sys.stdin:
 	assert(refused === script[2].out.text && drawn === script[3].out.text && redrawn === script[4].out.text, "a draw call answers with the core's text")
 	assert(back.action === 'continue' && back.userMessage === MARK + script[5].out.go_back && done === undefined, 'a go-back is a marked new turn, sent once')
 
-	// against the real core: the same session draws, its tool calls become named rows, and the page gets all of it
+	// without a token for the namer there are turns and drawings, and no rows
+	const plain = load('T-plain')
+	await plain.turn('hello')
+	plain.starts('a', 'Read', { path: 'README.md' })
+	plain.end('hello', 'Hi.')
+	const bare = await plain.shows('a turn that ended', ([t]) => t.end)
+	assert(bare.turns[0].calls.length === 0 && bare.model === 'no namer', 'no token, no rows')
+
+	// against the real core, with a token: the same session draws, its tool calls become named rows, and the page gets all of it
+	process.env.CC_OAUTH_TOKEN = 'a-test-token'
 	const real = load('T-selftest')
 	const long = '## Plan\n' + '- a step that is long enough to count as a list item here\n'.repeat(12) + '## More\n' + 'word '.repeat(60)
 	const one = await real.turn('hello')
@@ -347,8 +353,7 @@ for line in sys.stdin:
 	assert(real.ends('a', 'Read', { text: 'file' }) === undefined && real.ends('b', 'shell_command', { output: 'cat: no such file', exitCode: 1 }) === undefined, 'a result is left as it is')
 	real.starts('c', 'todo_write', {})
 	await real.shows('how the calls ended, and the plan', ([t]) => t.calls[0].ok === true && t.calls[0].note === 'read' && t.calls[1].ok === false && t.calls[1].note === 'no such file' && t.chain?.nodes.length === 3)
-	const asked = readFileSync(join(cache, 'amp.asked'), 'utf8')
-	assert(asked.includes('one JSON object per line') && asked.includes('The first events:\n{"i":0'), 'the namer is briefed with its first ask')
+	assert(readFileSync(join(cache, 'claude.asked'), 'utf8').includes('"path": "README.md"'), "the rows are named by Claude Code's namer")
 	assert(real.end('hello', long).userMessage.startsWith(MARK), 'a long answer with shape and no drawing goes back')
 	assert(real.end(MARK + 'go back', long) === undefined, 'it goes back once only')
 	await real.shows('the turn summed up', ([t]) => t.end && t.summary === 'answered')
@@ -382,14 +387,7 @@ for line in sys.stdin:
 	assert((await real.turn('narrower')).message.content.startsWith('CANVAS on, 72 columns'), 'a page that changes its width says so')
 	real.end('narrower', '', 'cancelled')
 	const state = await real.shows('every turn ended', (turns) => turns.length === 5 && turns.every((t) => t.end) && turns[2].calls.length === 0)
-	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === (process.env.CANVAS_AMP_MODEL ?? 'anthropic/claude-haiku-5-5') && state.lat.length > 0, 'the page knows who named the rows and how fast')
-	// with a token for Claude Code among the secrets, its namer names the rows
-	process.env.CC_OAUTH_TOKEN = 'a-test-token'
-	const quick = load('T-claude')
-	await quick.turn('hello')
-	quick.starts('a', 'Read', { path: 'README.md' })
-	const named = await quick.shows('a row named by Claude Code', ([t]) => t.calls[0]?.draw?.label === 'reads README.md')
-	assert(named.model === (process.env.CANVAS_MODEL ?? 'haiku') && readFileSync(join(cache, 'claude.asked'), 'utf8').includes('"path": "README.md"'), 'the token switches the namer to Claude Code')
+	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === (process.env.CANVAS_MODEL ?? 'haiku') && state.lat.length > 0, 'the page knows who named the rows and how fast')
 	console.log('ok', real.page.url)
 	if (process.argv[3] !== 'keep') process.exit(0)
 	await real.turn('look')
