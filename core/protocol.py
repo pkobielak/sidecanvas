@@ -43,7 +43,7 @@ The adapter filters what the core should not see: subagent events, and events fr
 The canvas file (core/store.py) is public to viewers: append-only, one JSON object per line. A {"op": "picture"}
 object has num, title, form, art (a list of rows) and t. A viewer shows the newest object for each num, ordered by t.
 
-Beside the messages an adapter may bring: a namer (namer.py in its folder, see viewers/terminal.py), a way to tell which
+Beside the messages an adapter may bring: a namer (see viewers/rows.py), a way to tell which
 session a draw call belongs to (serve_mcp below), and a shell draw command for a model whose draw tool did not load.
 """
 import json, re, sys, time

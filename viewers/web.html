@@ -1,35 +1,67 @@
 <!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Canvas</title>
+<!-- The web viewer: the page an adapter serves for a session (Amp: in the thread's Portal tab).
+     Over one WebSocket it gets what viewers/rows.py feed prints ({"turns": ...}) and {"off": true|false},
+     and it sends {"cols": n}: the room a drawing has here. No pull request bar. -->
 <style>
-body{margin:0;padding:14px 16px 30vh;background:#16161a;color:#bcbcbc;line-height:normal;
-  font-family:ui-monospace,"SF Mono",Menlo,"Cascadia Mono","DejaVu Sans Mono",monospace;
-  font-size:min(14px,calc((100vw - 32px)/(__COLS__*.61)))}
-.pic{margin:0 0 1.4em}
+:root{--clock:0s;--age:0s}
+body{margin:0;padding:14px 16px 30vh;background:#16161a;color:#bcbcbc;line-height:normal;font-size:13px;
+  font-family:ui-monospace,"SF Mono",Menlo,"Cascadia Mono","DejaVu Sans Mono",monospace}
+#ruler{position:absolute;visibility:hidden;font-size:13px;white-space:pre}
+.turn{margin:0 0 1.2em}
+.th{display:flex;color:#8787af;white-space:pre}
+.th b{color:#d7d7ff;overflow:hidden;text-overflow:ellipsis}
+.th i{flex:1;min-width:2ch;margin-left:1ch;align-self:center;border-top:2px solid}
+.call{padding-left:2ch;white-space:pre;--c:#bcbcbc}
+.call u{text-decoration:none;color:#585858}
+.lab,.arr{overflow:hidden;text-overflow:ellipsis}
+.to{background:var(--c);color:#000;padding:0 1ch}
+.ok .ln,.ok .hd{color:#5faf5f}.ok .s{color:#5fd787}
+.fail .ln,.fail .hd{color:#d75f5f}.fail .lab{color:#d78787}.fail .s{color:#ff5f5f;font-weight:bold}
+.gone,.gone .lab{color:#585858}
+.active .lab{color:#eee;font-weight:bold}.active .ln,.active .hd{color:var(--c)}.active .hd,.active .to{font-weight:bold}.active .s{color:#ffd75f}
+.chain{display:flex;flex-wrap:wrap;align-items:center;margin:.8em 0 0 3ch;color:#585858}
+.nd{border:1px solid;border-radius:.5em;padding:.1em 1ch;margin:.2em 0}
+.nd.done,.lk.done{color:#5fd787}.nd.at{color:#ffd75f;font-weight:bold}.lk.at{color:#ffd75f}
+.tf{color:#585858;padding-left:3ch;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.tf span{color:#bcbcbc}.tf .wait{color:#ffd75f}.wait:before{content:attr(data-f) ' '}
+.pic{margin:1em 0 0}.pic+.tf,.chain+.tf{margin-top:.5em}
 .head{color:#eee;font-weight:bold}
-.head i{color:#585858;font-style:normal;font-weight:normal}
-pre{margin:.3em 0 0;font:inherit;font-variant-ligatures:none}
+.head i,#none{color:#585858;font-style:normal;font-weight:normal}
+pre{margin:.3em 0 0;font:inherit;font-variant-ligatures:none;overflow-x:auto}
 .w2{display:inline-block;width:2ch;line-height:1}
 .t-b{font-weight:bold}
 .t-dim{color:#585858}
-.t-working,.t-pulse{font-weight:bold;animation:pulse 1.2s linear infinite}
+/* a negative delay starts an animation part-way: one that is painted again carries on where it was */
+.t-working,.t-pulse{font-weight:bold;animation:pulse 1.2s linear infinite;animation-delay:var(--clock)}
 .t-working *,.t-pulse *{color:inherit!important}
 @keyframes pulse{0%,100%{color:#ffaf00}25%,75%{color:#ffd75f}50%{color:#ffffaf}}
-.fresh .t-grow{display:inline-block;animation:grow 1.2s linear both}
+.t-grow{display:inline-block;animation:grow 1.2s linear both;animation-delay:var(--age)}
 @keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
-.fresh .t-new{animation:flash .7s steps(1) 11}
-@keyframes flash{0%{filter:brightness(2.4)}50%{filter:none}}
-#state{position:fixed;right:10px;bottom:8px;color:#585858;font-size:11px}
+.t-new{animation:flash .7s steps(1) 11 both;animation-delay:var(--age)}
+@keyframes flash{0%{filter:brightness(2.4)}50%,100%{filter:none}}
+/* connections shimmer along their length: in the newest turn's drawings, and on a call that is running */
+.last .pic .hv,.active .hv,.lk.hv{background:repeating-linear-gradient(90deg,currentColor 0 4ch,#fff 4ch 6ch);-webkit-background-clip:text;background-clip:text;
+  -webkit-text-fill-color:transparent;animation:march .6s linear infinite;animation-delay:var(--clock)}
+@keyframes march{to{background-position:6ch 0}}
+.pic .t-working .hv,.pic .t-pulse .hv,.pic .bg .hv{background:none;-webkit-text-fill-color:currentColor;animation:none}
+#foot{position:fixed;left:0;right:0;bottom:0;padding:4px 16px;background:#16161a;color:#585858;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#foot b{font-weight:normal;color:#ffd75f}#foot b.r{color:#ff5f5f}
 </style>
-<div id="pics"></div><div id="state"></div>
+<span id="ruler">0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000</span>
+<div id="turns"></div><div id="none">waiting for the first prompt…</div><div id="foot"></div>
 <script>
 var NAMED={orange:'#ffaf00',blue:'#5fafff',green:'#87d787',purple:'#af87ff',cyan:'#5fd7d7',yellow:'#ffd75f',pink:'#ff87af',grey:'#bcbcbc',white:'#eeeeee',red:'#ff5f5f'}
-var seen=null
-// as canvas.py's TAG: anything else in angle brackets is text (List<str>, <html>)
+var MIN=60  // a narrower page keeps this many columns and makes its letters smaller
+var ws,skew=0,sent=0,off=false,net='',shown=[],info='canvas'
+// as core/checks.py's TAG: anything else in angle brackets is text (List<str>, <html>)
 var TAG=new RegExp('(</?(?:(?:on-)?(?:'+Object.keys(NAMED).join('|')+'|#[0-9a-f]{6})|b|dim|grow|new|working|pulse)>)')
-function tint(n){return /^#[0-9a-f]{6}$/.test(n)?n:NAMED[n]}
-// drawings come from a model: everything is escaped; an emoji takes exactly 2 columns, as the rules promise
+function tint(n){return /^#[0-9a-f]{6}$/.test(n)?n:NAMED.hasOwnProperty(n)?NAMED[n]:null}
+// everything shown comes from a model: all of it is escaped
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return '&#'+c.charCodeAt(0)+';'})}
+// in a drawing an emoji takes exactly 2 columns, as the rules promise
 function text(s){
-  return s.replace(/[&<>]/g,function(c){return '&#'+c.charCodeAt(0)+';'})
+  return esc(s).replace(/[━┃┏┓┗┛┣┫┳┻╋▶◀▼▲]+/g,'<span class="hv">$&</span>')
     .replace(/(\p{Emoji_Presentation}|[^\x00-\x7f]️|[0-9#*]️⃣)/gu,'<span class="w2">$1</span>')
 }
 function row(line){
@@ -38,30 +70,94 @@ function row(line){
     if(k%2==0){out+=text(part);return}
     if(part[1]=='/'){if(open){out+='</span>';open--}return}
     var t=part.slice(1,-1),bg=t.slice(0,3)=='on-'&&tint(t.slice(3)),fg=tint(t)
-    out+='<span'+(bg?' style="background:'+bg+';color:#000;font-weight:bold"':fg?' style="color:'+fg+'"':' class="t-'+t.replace(/#/g,'')+'"')+'>'
+    out+='<span'+(bg?' class="bg" style="background:'+bg+';color:#000;font-weight:bold"':fg?' style="color:'+fg+'"':' class="t-'+t.replace(/#/g,'')+'"')+'>'
     open++
   })
   while(open-->0)out+='</span>'
   return out
 }
-function show(pics){
-  var first=!seen
-  seen=seen||{}
-  document.getElementById('pics').innerHTML=pics.length?pics.map(function(p){
-    var fresh=!first&&!seen[p.id]
-    seen[p.id]=1
-    return '<div class="pic'+(fresh?' fresh':'')+'"><div class="head">◆ '+(p.num==null?'':p.num+' · ')+text(String(p.title||'picture'))+
-      '<i>  '+text(String(p.form||''))+'</i></div><pre>'+(p.art||[]).map(function(a){return row(String(a))}).join('\n')+'</pre></div>'
-  }).join(''):'<div class="head"><i>No drawings yet.</i></div>'
-  scrollTo(0,document.body.scrollHeight)
+function clock(){return Date.now()/1000+skew}  // the session's clock, not this browser's
+function secs(x){return (+x).toFixed(1)+'s'}
+function turn(t,isLast){
+  var now=clock(),failed=0,h='<div class="th">━━ turn '+esc(t.n)+' · <b>'+esc(t.title||'…')+'</b><i></i></div>'
+  var edges=(t.calls||[]).filter(function(c){return c.draw})  // a call shows once it has a name
+  edges.forEach(function(c,k){
+    var d=c.draw,st=c.end!=null?(c.ok?'ok':'fail'):isLast&&t.end==null?'active':'gone'  // no result and the turn moved on: interrupted
+    failed+=st=='fail'
+    var status=st=='active'?'<span class="st" data-t="'+(+c.t)+'"></span>':st=='ok'?'✔ '+esc(c.note||secs(c.end-c.t)):st=='fail'?'✖ '+esc(c.note||'failed'):'⊘ no result'
+    h+='<div class="call '+st+'" style="--c:'+(tint(String(d.color))||'#bcbcbc')+'"><div class="lab"><u>'+(k?'┃':' ')+'</u>  '+esc(d.label)+'</div>'+
+      '<div class="arr"><u>'+(edges.length==1?'━':k==0?'┏':k==edges.length-1?'┗':'┣')+'</u><span class="ln'+(st=='active'?' hv':'')+'">'+(st=='gone'?'╌╌╌╌╌╌':'━━━━━━')+'</span>'+
+      '<span class="hd">'+(st=='fail'?'✖':'▶')+'</span> <span class="to">'+esc(d.to||'?')+'</span>  <span class="s">'+status+'</span></div></div>'
+  })
+  var plan=t.chain
+  if(plan&&Array.isArray(plan.nodes)){
+    var at=typeof plan.at=='number'?plan.at:0,nodes=plan.nodes.filter(function(x){return typeof x=='string'}).slice(0,8)
+    h+='<div class="chain">'+nodes.map(function(x,i){  // done / in progress / waiting
+      return '<span class="nd '+(i<at?'done':i==at?'at':'')+'">'+esc(x)+'</span>'+(i==nodes.length-1?'':'<span class="lk '+(i+1<at?'done':i+1==at?'at hv':'')+'">━━▶</span>')
+    }).join('')+'</div>'
+  }
+  (t.pictures||[]).forEach(function(p){
+    if(!Array.isArray(p.art))return
+    h+='<div class="pic" style="--age:-'+Math.max(0,now-(+p.t||0)).toFixed(1)+'s"><div class="head">◆ '+(typeof p.num=='number'?p.num+' · ':'')+esc(p.title||'picture')+
+      '<i>  '+esc(p.form||'')+'</i></div><pre>'+p.art.map(function(a){return row(String(a))}).join('\n')+'</pre></div>'
+  })
+  if(t.end){
+    var said=t.summary?esc(t.summary):isLast&&now-t.end<30?'<span class="wait" data-until="'+(+t.end+30)+'">drawing the answer…</span>':'turn done'
+    h+='<div class="tf">╰─ '+edges.length+' calls'+(t.t?' · '+Math.round(t.end-t.t)+'s':'')+(failed?' · '+failed+' failed':'')+' · <span>'+said+'</span></div>'
+  }
+  return h
+}
+function show(s){
+  skew=s.now-Date.now()/1000
+  var box=document.getElementById('turns'),page=document.documentElement,follow=innerHeight+scrollY>=page.scrollHeight-60,turns=s.turns||[]
+  while(box.children.length>turns.length)box.lastChild.remove()
+  turns.forEach(function(t,k){
+    var isLast=k==turns.length-1,key=JSON.stringify(t)+isLast
+    if(shown[k]==key)return  // only a turn that changed is painted again
+    shown[k]=key
+    var el=box.children[k]||box.appendChild(document.createElement('div'))
+    el.className='turn'+(isLast?' last':'')
+    el.style.setProperty('--clock','-'+Date.now()%1e7+'ms')
+    el.innerHTML=turn(t,isLast)
+  })
+  shown.length=turns.length
+  document.getElementById('none').hidden=turns.length>0
+  var lat=(s.lat||[]).filter(isFinite),naming=turns.length?(turns[turns.length-1].calls||[]).filter(function(c){return c.draw==null}).length:0
+  info='canvas · '+esc(s.model)+' · '+(lat.length?'last '+secs(lat[lat.length-1])+' · avg '+secs(lat.reduce(function(a,b){return a+b},0)/lat.length)+' · max '+secs(Math.max.apply(0,lat)):'no rows named yet')+
+    (naming?' · <b>naming '+naming+'…</b>':'')+(s.miss?' · <b class="r">'+esc(s.miss)+' missed</b>':'')
+  foot()
+  tick()
+  if(follow)scrollTo(0,page.scrollHeight)
+}
+function foot(){
+  document.getElementById('foot').innerHTML=info+(off?' · <b>canvas off: send “canvas on” to bring it back</b>':'')+(net?' · '+net:'')
+}
+function tick(){
+  var now=clock(),f='◐◓◑◒'[Math.floor(Date.now()/200)%4]
+  document.querySelectorAll('.st').forEach(function(e){e.textContent=f+' '+secs(Math.max(0,now-e.dataset.t))})
+  document.querySelectorAll('.wait').forEach(function(e){if(now>e.dataset.until){e.className='';e.textContent='turn done'}else e.dataset.f=f})
+}
+// the room a drawing has here, in columns; the core checks each drawing against it
+function measure(){
+  var ch=document.getElementById('ruler').getBoundingClientRect().width/100,fit=Math.floor((document.documentElement.clientWidth-32)/ch)-1
+  if(!(ch>0))return
+  document.body.style.fontSize=fit<MIN?13*fit/MIN+'px':''
+  var cols=Math.max(MIN,fit)
+  if(ws&&ws.readyState==1&&cols!=sent)ws.send(JSON.stringify({cols:sent=cols}))
 }
 function connect(){
-  var state=document.getElementById('state')
-  var ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws'+location.search)
-  ws.onopen=function(){state.textContent=''}
-  ws.onmessage=function(e){show(JSON.parse(e.data))}
+  ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws'+location.search)
+  ws.onopen=function(){net='';sent=0;measure();foot()}
+  ws.onmessage=function(e){
+    var m=JSON.parse(e.data)
+    if('off' in m){off=!!m.off;foot()}
+    if(m.turns)show(m)
+  }
   // Amp closes portal WebSockets at each of its deploys
-  ws.onclose=function(){state.textContent='reconnecting…';setTimeout(connect,1500)}
+  ws.onclose=function(){net='reconnecting…';foot();setTimeout(connect,1500)}
 }
+var resized
+addEventListener('resize',function(){clearTimeout(resized);resized=setTimeout(measure,300)})
+setInterval(tick,200)
 connect()
 </script>
