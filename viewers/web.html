@@ -53,7 +53,7 @@ pre{margin:.3em 0 0;font:inherit;font-variant-ligatures:none;overflow-x:auto}
 <script>
 var NAMED={orange:'#ffaf00',blue:'#5fafff',green:'#87d787',purple:'#af87ff',cyan:'#5fd7d7',yellow:'#ffd75f',pink:'#ff87af',grey:'#bcbcbc',white:'#eeeeee',red:'#ff5f5f'}
 var MIN=60  // a narrower page keeps this many columns and makes its letters smaller
-var ws,skew=0,sent=0,off=false,net='',shown=[],info='canvas'
+var ws,skew=0,sent=0,off=false,net='',shown=[],info='canvas',follow=true
 // as core/checks.py's TAG: anything else in angle brackets is text (List<str>, <html>)
 var TAG=new RegExp('(</?(?:(?:on-)?(?:'+Object.keys(NAMED).join('|')+'|#[0-9a-f]{6})|b|dim|grow|new|working|pulse)>)')
 function tint(n){return /^#[0-9a-f]{6}$/.test(n)?n:NAMED.hasOwnProperty(n)?NAMED[n]:null}
@@ -110,7 +110,7 @@ function turn(t,isLast){
 }
 function show(s){
   skew=s.now-Date.now()/1000
-  var box=document.getElementById('turns'),page=document.documentElement,follow=innerHeight+scrollY>=page.scrollHeight-60,turns=s.turns||[]
+  var box=document.getElementById('turns'),turns=s.turns||[]
   while(box.children.length>turns.length)box.lastChild.remove()
   turns.forEach(function(t,k){
     var isLast=k==turns.length-1,key=JSON.stringify(t)+isLast
@@ -128,8 +128,12 @@ function show(s){
     (naming?' · <b>naming '+naming+'…</b>':'')+(s.miss?' · <b class="r">'+esc(s.miss)+' missed</b>':'')
   foot()
   tick()
-  if(follow)scrollTo(0,page.scrollHeight)
+  bottom()
 }
+// the page stays on the newest row until its reader scrolls up, and again once they are back at the bottom.
+// Only a scroll decides that: a pane that is hidden or still opening has no height to judge by.
+function bottom(){if(follow)scrollTo(0,document.documentElement.scrollHeight)}
+addEventListener('scroll',function(){follow=innerHeight+scrollY>=document.documentElement.scrollHeight-60})
 function foot(){
   document.getElementById('foot').innerHTML=info+(off?' · <b>canvas off: send “canvas on” to bring it back</b>':'')+(net?' · '+net:'')
 }
@@ -145,6 +149,7 @@ function measure(){
   document.body.style.fontSize=fit<MIN?13*fit/MIN+'px':''
   var cols=Math.max(MIN,fit)
   if(ws&&ws.readyState==1&&cols!=sent)ws.send(JSON.stringify({cols:sent=cols}))
+  bottom()
 }
 function connect(){
   ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws'+location.search)
