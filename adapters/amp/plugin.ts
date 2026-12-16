@@ -199,12 +199,14 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 		if (!watched(thread)) return
 		const ok = event.status === 'done' && !(Number((event.output as any)?.exitCode) > 0) // a shell command that failed is still "done" to Amp
 		const said = core('tool', { ...where(thread), id: event.toolUseID, phase: 'end', name: event.tool, ok, output: event.output ?? event.error, own: event.tool === DRAW })
-		// the reminder to update a drawing that went stale rides on the next result that is plain text
+		// the reminder to update a drawing that went stale rides on the next result that carries text: plain, or a shell's {output}
 		const note = said.context ?? owed.get(thread)
 		if (!note) return
-		if (event.status !== 'done' || typeof event.output !== 'string') return void owed.set(thread, note)
+		const out: any = event.output
+		const text = typeof out === 'string' ? out : out?.output
+		if (event.status !== 'done' || typeof text !== 'string') return void owed.set(thread, note)
 		owed.delete(thread)
-		return { status: 'done', output: event.output + '\n\n' + note }
+		return { status: 'done', output: typeof out === 'string' ? text + '\n\n' + note : { ...out, output: text + '\n\n' + note } }
 	})
 
 	amp.registerTool({
@@ -341,7 +343,10 @@ for line in sys.stdin:
 	assert((await real.draw({ form: 'flow', title: 'Two boxes', art, session: 'elsewhere', dir: '/tmp' })).startsWith('drawn as drawing 1'), 'a drawing is drawn, in this thread whatever the model sends')
 	real.starts('d', DRAW, {})
 	for (let k = 0; k < 5; k++) assert(real.ends('d' + k, DRAW, { drawn: true }) === undefined, 'a result that is not text carries no reminder')
-	assert(real.ends('e', 'Read', 'text').output.startsWith('text\n\nCANVAS: drawing 1'), 'the reminder about a stale drawing rides on the next text result')
+	const reminded = real.ends('e', 'shell_command', { output: 'text', exitCode: 0 }).output
+	assert(reminded.output.startsWith('text\n\nCANVAS: drawing 1') && reminded.exitCode === 0, 'the reminder about a stale drawing rides on the next result with text')
+	for (let k = 5; k < 9; k++) real.ends('d' + k, DRAW, { drawn: true })
+	assert(real.ends('g', 'Read', 'plain').output.startsWith('plain\n\nCANVAS: drawing 1'), 'on plain text as well')
 	assert(real.end('again', long).userMessage.includes('in progress'), 'a turn may not end on a part in progress')
 	assert((await real.draw({ form: 'flow', title: 'Two boxes', art: art.replace(/working>/g, 'green>'), redraw: 1 })).startsWith('redrawn'), 'a redraw keeps the number')
 	assert(real.end('again', long) === undefined, 'an answer with a finished drawing passes')
