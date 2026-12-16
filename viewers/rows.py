@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 """What a viewer shows beside the drawings: turns with a title and a summary, and one named row per tool call.
 
-  rows.py feed <canvas_file> [model]   for a viewer that is not Python (the Amp page), see feed()
+  rows.py feed <canvas_file> [adapter]   for a viewer that is not Python (the Amp page), see feed()
   rows.py selftest
 
 render_loop reads the session's events and writes what it learns to the canvas file; fold reads the canvas file into
 the turns a viewer paints. The terminal viewer runs both in its own process, the Amp page gets them through feed.
 
-Rows are named by a cheap model of the harness's own. An adapter brings it in one of two ways:
-- namer.py in its folder, for a model reached through a process (Worker):
-    MODEL                    the model's name, shown in the footer
-    command(prompt)          the process to start, as a list; it gets the system prompt below
-    ask(p, text, state)      one exchange on that process: send a batch of events, return the model's answer.
-                             state is a dict that lives as long as the process.
-- the adapter's own process, for a model reached through the harness's API (Piped, which feed uses).
+Rows are named by a cheap model of the harness's own, kept warm in one long-lived process (Worker). An adapter brings
+it as namer.py in its folder:
+  MODEL                    the model's name, shown in the footer
+  command(prompt)          the process to start, as a list; it gets the system prompt below
+  ask(p, text, state)      one exchange on that process: send a batch of events, return the model's answer.
+                           state is a dict that lives as long as the process.
 Without a namer the canvas shows drawings only.
 """
 import importlib.util, json, os, re, subprocess, sys, tempfile, threading, time
@@ -104,27 +103,6 @@ def objects(text):
             i += 1
 
 
-class Piped:
-    """The namer is the process that started this one: an ask goes out through `say`, the answer comes back on stdin.
-    That model keeps nothing between asks, so each ask carries the last exchanges."""
-
-    def __init__(self, model, say):
-        self.model, self.say, self.past = model, say, []
-
-    def ask(self, text):
-        memo = "Earlier events and your answers, for context only. Do not answer them again:\n" + "\n".join(self.past) + "\n\nEvents to answer now:\n" if self.past else ""
-        self.say({"ask": memo + text, "system": PROMPT})
-        line = sys.stdin.readline()
-        if not line:
-            os._exit(0)  # whoever started us is gone
-        try:
-            reply = str(json.loads(line).get("answer") or "")
-        except (ValueError, AttributeError):
-            reply = ""
-        self.past = (self.past + text.splitlines() + [json.dumps(a, ensure_ascii=False) for a in objects(reply)])[-40:]
-        return reply
-
-
 def hint(given):
     # what a call acts on, for a viewer that shows the call before it is named: the first plain value of its input
     for v in given.values() if isinstance(given, dict) else [given]:
@@ -134,7 +112,6 @@ def hint(given):
 
 
 def render_loop(canvas, events, worker=None):
-    # worker: what names the rows, anything with ask(text) and model; None for a canvas of drawings only
     done_ops = load(canvas)
     # resume where the last viewer stopped: at its last position mark. Facts after that mark are from a batch it never
     # finished; that batch is read and asked again with the same numbers, and those facts are not written twice.
@@ -147,7 +124,7 @@ def render_loop(canvas, events, worker=None):
     finished = {o.get("id") for o in done_ops if o.get("op") == "done"}
     calls = {o["tid"]: o["id"] for o in done_ops if o.get("op") == "call" and o.get("tid") and o.get("id") not in finished}  # still running when it stopped
     turn_of, early, buf = {}, {}, b""
-    isinstance(worker, Worker) and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
+    worker and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
     open(events, "ab").close()
     with open(events, "rb") as f:
         f.seek(pos)
@@ -275,22 +252,15 @@ def fold(ops):
     return turns, lat, model, miss, prs
 
 
-def feed(canvas, model=MODEL):
-    """For a viewer that is not Python. It talks with the process that started it, one JSON object per line:
-      out  {"ask": ..., "system": ...}   events to name; answered on stdin with {"answer": ...}
-      out  {"turns": [...], ...}         what the canvas shows now, each time it changes
-    """
+def feed(canvas, adapter=None):
+    """For a viewer that is not Python: names the rows with the adapter's namer, and prints what the canvas shows now,
+    one JSON object ({"turns": [...], ...}) per line, each time it changes. It ends with the process that started it."""
     global MODEL
-    MODEL, lock = model, threading.Lock()
-
-    def say(o):
-        with lock:
-            sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
-
-    threading.Thread(target=render_loop, args=(canvas, canvas + "-events", Piped(model, say)), daemon=True).start()
+    namer = namer_of(adapter)
+    MODEL = getattr(namer, "MODEL", MODEL)
+    threading.Thread(target=render_loop, args=(canvas, canvas + "-events", Worker(namer) if namer else None), daemon=True).start()
     size, parent = None, os.getppid()
-    while os.getppid() == parent:  # not left behind when whoever started us dies
+    while os.getppid() == parent:
         try:
             now = os.path.getsize(canvas)
         except OSError:
@@ -299,7 +269,8 @@ def feed(canvas, model=MODEL):
             size = now
             turns, lat, named_by, miss, _ = fold(load(canvas))
             # shortcut: the whole session each time; send only the turns that changed once sessions grow past a few hundred drawings
-            say({"turns": turns, "lat": lat[-200:], "model": named_by, "miss": miss, "now": time.time()})
+            sys.stdout.write(json.dumps({"turns": turns, "lat": lat[-200:], "model": named_by, "miss": miss, "now": time.time()}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
         time.sleep(0.1)
 
 
@@ -341,31 +312,24 @@ def selftest():
             Worker.start, Worker.ask = real
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
-    # a namer on the other end of the pipe: it gets the system prompt, and from the second ask on what was said before
-    said, stdin = [], sys.stdin
-    sys.stdin = io.StringIO('{"answer": "{\\"i\\":1,\\"title\\":\\"T\\"} junk"}\nnot json\n')
-    try:
-        piped = Piped("m", said.append)
-        assert piped.ask('{"i":1,"prompt":"hello"}') == '{"i":1,"title":"T"} junk' and piped.ask('{"i":2,"tool":"Read"}') == ""
-    finally:
-        sys.stdin = stdin
-    assert said[0] == {"ask": '{"i":1,"prompt":"hello"}', "system": PROMPT} and said[1]["ask"].endswith('Events to answer now:\n{"i":2,"tool":"Read"}')
-    assert '{"i":1,"prompt":"hello"}\n{"i": 1, "title": "T"}\n' in said[1]["ask"] and piped.past[-1] == '{"i":2,"tool":"Read"}'
-    # feed, as the Amp adapter runs it: a prompt and a tool call go in as events, the named row comes out as state
+    # Amp's namer: the prompt rides on the first ask, and an answer is the model's text once it stops calling tools
+    amp = namer_of("amp")
+    line = lambda kind, stop, text: json.dumps({"type": kind, "message": {"content": [{"type": "text", "text": text}], "stop_reason": stop}}) + "\n"
+    p = type("P", (), {"stdin": io.StringIO(), "stdout": io.StringIO("junk\n" + line("user", None, "echo") + line("assistant", "tool_use", "wait") + line("assistant", "end_turn", "one") + line("assistant", "end_turn", "two"))})
+    assert amp.command("PROMPT")[-2:] == ["--model", amp.MODEL] and amp.ask(p, "events", state := {}) == "one" and amp.ask(p, "more", state) == "two" and amp.ask(p, "none", state) == ""
+    sent = [json.loads(x)["message"]["content"][0]["text"] for x in p.stdin.getvalue().splitlines()]
+    assert sent[0].startswith("PROMPT\n") and sent[0].endswith("\nevents") and sent[1:] == ["more", "none"]
+    # feed, as the Amp adapter runs it; here without a namer, so with turns and no rows
     with tempfile.TemporaryDirectory() as d:
         cv = os.path.join(d, "s.canvas")
-        append(cv + "-events", {"t": 1, "kind": "prompt", "text": "hi"}, {"t": 2, "kind": "tool-start", "id": "a", "name": "Read", "input": {}})
-        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "feed", cv, "m"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        append(cv + "-events", {"t": 1, "kind": "prompt", "text": "hi"}, {"t": 2, "kind": "tool-start", "id": "a", "name": "Read", "input": {"path": "x.py"}})
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "feed", cv], stdout=subprocess.PIPE, text=True)
         try:
-            for line in p.stdout:
-                o = json.loads(line)
-                if "ask" in o:
-                    assert o["system"] == PROMPT and '"tool": "Read"' in o["ask"]
-                    p.stdin.write(json.dumps({"answer": '{"i":1,"title":"Greeting"}\n{"i":2,"to":"📄 files","color":"blue","label":"reads"}'}) + "\n")
-                    p.stdin.flush()
-                elif o["turns"] and o["turns"][0]["title"] and o["model"] == "m":
+            for out in p.stdout:
+                o = json.loads(out)
+                if o["turns"]:
                     break
-            assert o["turns"][0]["title"] == "Greeting" and o["turns"][0]["calls"][0]["draw"]["to"] == "📄 files" and o["turns"][0]["calls"][0]["tool"] == "Read" and o["now"] > 2
+            assert o["turns"][0]["calls"] == [] and o["model"] == "no namer" and o["now"] > 2
         finally:
             p.kill()
     print("ok")

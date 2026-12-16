@@ -9,8 +9,8 @@
 // What is Amp's own:
 // - There is no context for a whole session, so the rules ride on a thread's first prompt.
 // - The screen is ours to serve: a small server in this process, shared as a portal, opened beside the transcript.
-//   The page says how wide it is. What it shows comes from `viewers/rows.py feed`, one process per thread.
-// - Rows are named by Amp's own model: that feed asks through this process, which asks amp.ai.generate.
+//   The page says how wide it is. What it shows comes from `viewers/rows.py feed`, one process per thread, which
+//   names the rows with namer.py beside this file.
 // - A go-back is a new turn started by the plugin; it is marked so that it is sent only once.
 // - The switch is the message "canvas off" or "canvas on". There is no pull request bar.
 import type { PluginAPI } from '@ampcode/plugin'
@@ -24,7 +24,6 @@ const PORT = 4747
 const MARK = '[sidecanvas] '
 const DRAW = 'sidecanvas__draw'
 const SWITCH = /^\s*\/?canvas\s+(on|off)\s*$/i
-const MODEL = process.env.CANVAS_AMP_MODEL ?? 'anthropic/claude-haiku-5-5' // the model that names rows, as provider/model
 
 type Core = (message: string, msg: object) => any
 
@@ -38,6 +37,7 @@ const python: Core = (message, msg) => {
 }
 
 export default function sidecanvas(amp: PluginAPI, core: Core = python) {
+	if (process.env.CANVAS_RENDERER) return // the namer's own amp process loads plugins too: it is not a session
 	const dir = amp.system.cacheDirectory
 	mkdirSync(dir, { recursive: true })
 	const where = (thread: string) => ({ session: thread, dir, adapter: 'amp' })
@@ -53,39 +53,20 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	// up for as long as this process serves the page, and down while the canvas is switched off
 	const screen = (thread: string) => core('screen', { ...where(thread), up: !off(thread), cols: widths.get(thread) ?? COLS, pid: process.pid })
 
-	// what the page shows: `rows.py feed` prints it line by line, and asks here for the names of the rows
+	// what the page shows: `rows.py feed` prints it, one line each time it changes
 	const feeds = new Map<string, { p: any; last: string }>()
-	let model: string | undefined = MODEL // undefined: Amp's own fast model, once the named one turned out not to be allowed here
-	const generate = (request: { prompt: string; system: string; threadID: any }) =>
-		Promise.race([amp.ai.generate({ ...request, maxTokens: 2000, ...(model ? { model: model as any } : {}) }), Bun.sleep(30000).then(() => '')]) // the feed waits for every answer
 	const feed = (thread: string) => {
 		if (feeds.has(thread) || off(thread) || !known(thread)) return
-		const p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), model ?? "Amp's fast model"], { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
+		const p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), 'amp'], { env: process.env, stdout: 'pipe', stderr: 'ignore' })
 		const f = { p, last: '' }
 		feeds.set(thread, f)
-		const name = async ({ ask, system }: { ask: string; system: string }) => {
-			const request = { prompt: ask, system, threadID: thread }
-			const answer = await generate(request)
-				.catch((e) => {
-					if (!model) throw e
-					amp.logger.log(`sidecanvas: ${model} did not answer, asking Amp's fast model from now on:`, String(e))
-					model = undefined
-					return generate(request)
-				})
-				.catch((e) => (amp.logger.log('sidecanvas: no names for the rows:', String(e)), ''))
-			p.stdin.write(JSON.stringify({ answer }) + '\n') // it waits for an answer, even an empty one
-			p.stdin.flush()
-		}
 		;(async () => {
 			const decoder = new TextDecoder()
 			let rest = ''
 			for await (const chunk of p.stdout) {
 				const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n')
 				rest = lines.pop()!
-				for (const line of lines) {
-					if (line.startsWith('{"ask"')) name(JSON.parse(line)).catch(() => {})
-					else server?.publish(thread, (f.last = line))
-				}
+				for (const line of lines) server?.publish(thread, (f.last = line))
 			}
 			if (feeds.get(thread) === f) feeds.delete(thread)
 		})()
@@ -243,26 +224,25 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 		if (!ok) throw new Error('selftest: ' + what)
 	}
 	const cache = mkdtempSync(join(tmpdir(), 'sidecanvas-amp-'))
-	// a stand-in for the amp command, so the Portal link is this machine's port
-	writeFileSync(join(cache, 'amp'), '#!/bin/sh\necho "http://localhost:$3"\n')
+	// a stand-in for the amp command: the Portal link is this machine's port, and as the namer it answers each event by rule
+	writeFileSync(join(cache, 'amp'), `#!/usr/bin/env python3
+import sys, json
+if sys.argv[1] == "orb":
+    sys.exit(print("http://localhost:" + sys.argv[3]))
+def answer(e):
+    if "prompt" in e: return {"i": e["i"], "title": "Said hello"}
+    if e.get("tool") == "todo_write": return {"i": e["i"], "chain": ["plan", "build", "check"], "at": 1}
+    if "tool" in e: return {"i": e["i"], "to": "📄 files", "color": "blue", "label": "reads " + str(e["input"].get("path"))}
+    if "stop" in e: return {"i": e["i"], "summary": "answered"}
+    return {"i": e["i"], "note": "read" if e["ok"] else "no such file"}
+for line in sys.stdin:
+    text = json.loads(line)["message"]["content"][0]["text"]
+    open(sys.argv[0] + ".asked", "a").write(text + "\\n")
+    said = "\\n".join(json.dumps(answer(json.loads(row))) for row in text.splitlines() if row.startswith('{"i"'))
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": said}], "stop_reason": "end_turn"}}), flush=True)
+`)
 	chmodSync(join(cache, 'amp'), 0o755)
 	process.env.PATH = cache + ':' + process.env.PATH
-
-	// Amp's model, as far as a namer needs it: one answer for each event it is asked about
-	const named: string[] = []
-	let allowed = false
-	const generate = async ({ prompt, system, model }: { prompt: string; system: string; model?: string }) => {
-		if (model && !allowed) throw new Error('this workspace does not allow that model')
-		named.push(prompt)
-		assert(system.includes('one JSON object per line'), 'the namer gets its system prompt')
-		const answer = (e: any) =>
-			'prompt' in e ? { i: e.i, title: 'Said hello' }
-			: e.tool === 'todo_write' ? { i: e.i, chain: ['plan', 'build', 'check'], at: 1 }
-			: 'tool' in e ? { i: e.i, to: '📄 files', color: 'blue', label: 'reads ' + e.input.path }
-			: 'stop' in e ? { i: e.i, summary: 'answered' }
-			: { i: e.i, note: e.ok ? 'read' : 'no such file' }
-		return prompt.split('Events to answer now:\n').pop()!.split('\n').map((line) => JSON.stringify(answer(JSON.parse(line)))).join('\n')
-	}
 
 	// a fake Amp around the plugin: what it registered, and a page that opens when the plugin asks for one
 	const load = (thread: string, core?: Core) => {
@@ -280,7 +260,6 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 		sidecanvas({
 			system: { cacheDirectory: cache, workspaceRoot: null },
 			logger: { log: console.log },
-			ai: { generate },
 			on: (name: string, handler: Function) => (on[name] = handler),
 			onDispose() {},
 			registerTool: (definition: any) => (draw = definition),
@@ -349,7 +328,8 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	assert(real.ends('a', 'Read', { text: 'file' }) === undefined && real.ends('b', 'Read', undefined, 'error') === undefined, 'a result is left as it is')
 	real.starts('c', 'todo_write', {})
 	await real.shows('how the calls ended, and the plan', ([t]) => t.calls[0].ok === true && t.calls[0].note === 'read' && t.calls[1].ok === false && t.calls[1].note === 'no such file' && t.chain?.nodes.length === 3)
-	assert(named.length > 1 && named.at(-1)!.includes('for context only') && named.at(-1)!.includes('"to": "📄 files"'), 'a later ask carries what was named before')
+	const asked = readFileSync(join(cache, 'amp.asked'), 'utf8')
+	assert(asked.includes('one JSON object per line') && asked.includes('The first events:\n{"i":0'), 'the namer is briefed with its first ask')
 	assert(real.end('hello', long).userMessage.startsWith(MARK), 'a long answer with shape and no drawing goes back')
 	assert(real.end(MARK + 'go back', long) === undefined, 'it goes back once only')
 	await real.shows('the turn summed up', ([t]) => t.end && t.summary === 'answered')
@@ -367,13 +347,12 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	await real.shows('the drawing, and no row for the draw call', (turns) => turns[1]?.pictures[0]?.num === 1 && turns[1].pictures[0].title === 'Two boxes' && turns[1].calls.length === 0)
 
 	// the switch: a plain message, as in Codex
-	const before = named.length
 	assert((await real.turn('canvas off')).message.content.startsWith('CANVAS off'), 'the canvas is switched off by a message')
 	assert((await real.draw({ form: 'flow', title: 'Off', art })).startsWith('NOT drawn: the canvas is off'), 'nothing is drawn while it is off')
 	real.starts('f', 'Read', { path: 'x' })
 	assert(real.end('canvas off', 'ok.', 'cancelled') === undefined, 'a turn the human stopped is not sent back')
 	await Bun.sleep(300)
-	assert(real.page.seen.some((m) => m.off === true) && named.length === before, 'the page hears that the canvas is off, and nothing is named meanwhile')
+	assert(real.page.seen.some((m) => m.off === true), 'the page hears that the canvas is off')
 	assert((await real.turn('canvas on')).message.content.startsWith('CANVAS on, 90 columns'), 'and switched on again')
 	real.end('canvas on', 'The canvas is on.')
 	real.page.ws!.send('{"cols":72}')
@@ -381,7 +360,7 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	assert((await real.turn('narrower')).message.content.startsWith('CANVAS on, 72 columns'), 'a page that changes its width says so')
 	real.end('narrower', '', 'cancelled')
 	const state = await real.shows('every turn ended', (turns) => turns.length === 5 && turns.every((t) => t.end) && turns[2].calls.length === 0)
-	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === "Amp's fast model" && state.lat.length > 0, 'the page knows how fast the rows were named, and that the model which was not allowed gave way to Amp\'s own')
+	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === (process.env.CANVAS_AMP_MODEL ?? 'anthropic/claude-haiku-5-5') && state.lat.length > 0, 'the page knows who named the rows and how fast')
 	console.log('ok', real.page.url)
 	if (process.argv[3] !== 'keep') process.exit(0)
 	await real.turn('look')
