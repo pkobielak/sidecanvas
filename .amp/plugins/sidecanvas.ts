@@ -188,6 +188,8 @@ pre{margin:.3em 0 0;font:inherit;font-variant-ligatures:none}
 <script>
 var NAMED={orange:'#ffaf00',blue:'#5fafff',green:'#87d787',purple:'#af87ff',cyan:'#5fd7d7',yellow:'#ffd75f',pink:'#ff87af',grey:'#bcbcbc',white:'#eeeeee',red:'#ff5f5f'}
 var seen=null
+// as canvas.py's TAG: anything else in angle brackets is text (List<str>, <html>)
+var TAG=new RegExp('(</?(?:(?:on-)?(?:'+Object.keys(NAMED).join('|')+'|#[0-9a-f]{6})|b|dim|grow|new|working|pulse)>)')
 function tint(n){return /^#[0-9a-f]{6}$/.test(n)?n:NAMED[n]}
 // drawings come from a model: everything is escaped; an emoji takes exactly 2 columns, as the rules promise
 function text(s){
@@ -196,11 +198,10 @@ function text(s){
 }
 function row(line){
   var out='',open=0
-  line.split(/(<\/?[a-z#][a-z0-9#-]*>)/).forEach(function(part){
-    var m=/^<(\/?)([a-z#][a-z0-9#-]*)>$/.exec(part)
-    if(!m){out+=text(part);return}
-    if(m[1]){if(open){out+='</span>';open--}return}
-    var t=m[2],bg=t.slice(0,3)=='on-'&&tint(t.slice(3)),fg=tint(t)
+  line.split(TAG).forEach(function(part,k){
+    if(k%2==0){out+=text(part);return}
+    if(part[1]=='/'){if(open){out+='</span>';open--}return}
+    var t=part.slice(1,-1),bg=t.slice(0,3)=='on-'&&tint(t.slice(3)),fg=tint(t)
     out+='<span'+(bg?' style="background:'+bg+';color:#000;font-weight:bold"':fg?' style="color:'+fg+'"':' class="t-'+t.replace(/#/g,'')+'"')+'>'
     open++
   })

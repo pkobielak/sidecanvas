@@ -52,7 +52,8 @@ Colors: orange (cloud), blue (files, code), green (tests, builds), purple (git, 
 
 
 DRAW = os.path.abspath(__file__)
-TAG = r"</?[a-z#][a-z0-9#-]*>"
+TAG = "</?(?:(?:on-)?(?:%s|#[0-9a-f]{6})|b|dim|grow|new|working|pulse)>" % "|".join(COLORS)  # anything else in angle brackets is text: List<str>, <html>
+ROWS = 45  # the tallest drawing the viewer shows
 FORMS = """FORMS: choose the form by what the content is ABOUT, then name it as the drawing's form.
 The drawing is fully free: these forms are a starting vocabulary, not a menu. Size them to your content, combine several in one drawing, bend them, or leave them behind and draw a picture of the idea itself. Any word works as a form name.
 
@@ -151,7 +152,7 @@ def clip(o, n=400):
 def append(path, *objs):
     # one write() per call, so lines from concurrent hook processes never interleave
     data = "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in objs).encode()
-    os.makedirs(os.path.dirname(path), exist_ok=True)  # the first session in a folder starts before Claude Code creates its transcript folder
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)  # the first session in a folder starts before Claude Code creates its transcript folder
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(fd, data)
@@ -399,16 +400,17 @@ def instruct():
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": INSTRUCT}}))
 
 
-UP_OK, DOWN_OK = set("┴┼├┤╰╯┻╋┣┫┗┛▼│┃"), set("┬┼├┤╭╮┳╋┣┫┏┓▲│┃")
+UP_OK, DOWN_OK = set("┴┼├┤╰╯└┘┻╋┣┫┗┛▼│┃"), set("┬┼├┤╭╮┌┐┳╋┣┫┏┓▲│┃")
 
 
 def only_list(art):
     # a column of text lines is prose, whatever marks stand in front of them
     rows = [re.sub(TAG, "", a) for a in art if a.strip()]
     drawn = [r for r in rows if any("\u2500" <= ch <= "\u259f" for ch in r)]  # box, line and block characters
+    placed = any("<on-" in a for a in art) or sum(bool(re.search(r"\S {3,}\S", r)) for r in rows) >= 2  # filled cells, or text set in columns: a grid, a versus
     marked = sum(bool(re.match(r"\s*[○●◐…✔✖☐☑•·*-]\s", r)) for r in rows)
     boxed = any(ch in "╭╰┏┗┃━▶◀▼▲" for r in rows for ch in r)
-    return len(rows) >= 3 and (not drawn or (marked >= 3 and not boxed))
+    return len(rows) >= 3 and (not (drawn or placed) or (marked >= 3 and not boxed))
 
 
 def loose_ends(art):
@@ -417,6 +419,9 @@ def loose_ends(art):
     for line in art:
         row = []
         for ch in re.sub(TAG, "", line):
+            if ch == "\ufe0f":  # widens the character before it to 2 cells, as wid() counts it
+                row += [""] * bool(row and row[-1])
+                continue
             w = wid(ch)
             if w == 0 and row:
                 continue
@@ -444,13 +449,22 @@ def loose_ends(art):
 def draw_cmd(args, art=None):
     if "--forms" in args:
         return print(FORMS)
-    redo = int(args[args.index("--redraw") + 1]) if "--redraw" in args[:-2] and args[args.index("--redraw") + 1].isdigit() else None
-    form = args[args.index("--form") + 1].lower() if "--form" in args[:-2] else None
-    title, as_is = args[-1], "--as-is" in args
+    args, opt = list(args), {}
+    for flag in ("--redraw", "--form"):  # wherever they stand: a flag after the title must not become the title
+        if flag in args[:-1]:
+            k = args.index(flag)
+            opt[flag] = args.pop(k + 1)
+            args.pop(k)
+    redo = int(opt["--redraw"]) if opt.get("--redraw", "").isdigit() else None
+    form, as_is = opt.get("--form", "").lower() or None, "--as-is" in args
+    title = next((a for a in reversed(args) if a != "--as-is"), "")
     canvas = pane_canvas()
     if not canvas or not viewer_pid(canvas):
         return print("NOT drawn: the canvas is off. Put this content in your text answer instead.")
-    art = [line.rstrip("\n") for line in (sys.stdin if art is None else art.splitlines())][:60]
+    # a tab or no-break space counts as one column but is not printed: make it the space it was meant to be
+    art = [re.sub("[\t\xa0]", " ", line.rstrip("\n")) for line in (sys.stdin if art is None else art.splitlines())]
+    if len(art) > ROWS:
+        return print(f"NOT drawn: your drawing is {len(art)} rows tall but the canvas shows at most {ROWS}. Make it shorter or split it into two drawings.")
     widest, room = max([wid(re.sub(TAG, "", a)) for a in art] + [0]), canvas_width()
     if room and widest > room:  # a cut-off drawing is worse than a second try
         return print(f"NOT drawn: your drawing is {widest} columns wide but the canvas pane has {room} now. Redraw within {room} columns.")
@@ -462,7 +476,8 @@ def draw_cmd(args, art=None):
     if loose:
         return print("NOT drawn: some rows look miscounted, so lines do not meet.\n- " + "\n- ".join(loose[:4]) + "\nFix the spacing in those rows and draw again. If a free-standing line is intended, draw again with as_is set (--as-is in the shell command).")
     ops = load(canvas)
-    turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [0])
+    # the renderer numbers turns by counting prompts; count them here too, it may not have recorded this turn yet
+    turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [sum(e.get("hook_event_name") == "UserPromptSubmit" and "t" in e for e in load(canvas + "-events"))])
     nums = [o.get("num") for o in ops if o.get("op") == "picture" and o.get("model") == "Claude"]
     if redo is not None and redo not in nums:
         return print(f"NOT drawn: there is no drawing {redo} to redraw. Leave out --redraw to make a new one.")
@@ -494,21 +509,25 @@ def mcp():
             continue
         if not isinstance(msg, dict) or msg.get("id") is None:
             continue  # notifications get no answer
-        method, params, error = msg.get("method"), msg.get("params") or {}, None
+        method, params, error = msg.get("method"), msg.get("params"), None
+        params = params if isinstance(params, dict) else {}
         if method == "initialize":
             result = {"protocolVersion": params.get("protocolVersion", "2024-11-05"), "capabilities": {"tools": {}}, "serverInfo": {"name": "sidecanvas", "version": "0"}}
         elif method == "tools/list":
             result = {"tools": [DRAW_TOOL]}
         elif method == "tools/call" and params.get("name") == "draw":
-            a, out = params.get("arguments") or {}, io.StringIO()
+            a, out = params.get("arguments"), io.StringIO()
+            a = a if isinstance(a, dict) else {}
             bind(params.get("_meta") or {})
-            args = (["--redraw", str(a["redraw"])] if isinstance(a.get("redraw"), int) else []) + ["--form", str(a.get("form") or "")] + (["--as-is"] if a.get("as_is") else []) + [clean(a.get("title"), 80)]
+            args = (["--redraw", str(a["redraw"])] if isinstance(a.get("redraw"), int) else []) + ["--form", str(a.get("form") or "")] + (["--as-is"] if a.get("as_is") else []) + [clean(a.get("title") or "", 80)]
             with contextlib.redirect_stdout(out):
                 try:
                     draw_cmd(args, str(a.get("art") or ""))
                 except Exception as e:  # the server must outlive one bad drawing
                     print(f"NOT drawn: {type(e).__name__}: {e}")
             result = {"content": [{"type": "text", "text": out.getvalue().strip()}], "isError": out.getvalue().startswith("NOT drawn")}
+        elif method == "tools/call":
+            result, error = None, {"code": -32602, "message": f"unknown tool {params.get('name')}"}
         elif method == "ping":
             result = {}
         else:
@@ -519,7 +538,7 @@ def mcp():
 
 def has_shape(text):
     # headings, a table, or a run of list items: something a drawing would carry better than prose
-    lines = text.splitlines()
+    lines = re.sub(r"```.*?(```|\Z)", "", text, flags=re.S).splitlines()  # code belongs in the text: its lines are not shape
     heads = sum(bool(re.match(r"\s{0,3}#{1,4} ", x)) for x in lines)
     items = sum(bool(re.match(r"\s*([-*]|\d+[.)]) ", x)) for x in lines)
     table = sum(bool(re.match(r"\s*\|.*\|\s*$", x)) for x in lines)
@@ -691,10 +710,17 @@ def objects(text):
 
 def render_loop(canvas, events):
     done_ops = load(canvas)
+    # resume where the last viewer stopped: at its last position mark. Facts after that mark are from a batch it never
+    # finished; that batch is read and asked again with the same numbers, and those facts are not written twice.
+    last = max([k for k, o in enumerate(done_ops) if o.get("op") == "pos"] + [-1])
+    done_ops, redo = done_ops[:last + 1], done_ops[last + 1:]
     turn = sum(o.get("op") == "turn" for o in done_ops)
-    n = max([o.get("id", 0) for o in done_ops if isinstance(o.get("id"), int)] + [0])
-    pos = max([o.get("off", 0) for o in done_ops if o.get("op") == "pos"] + [0])  # resume where the last viewer stopped
-    calls, turn_of, buf = {}, {}, b""
+    n = max([o.get("id", 0) for o in done_ops if isinstance(o.get("id"), int)] + [o.get("i", 0) for o in done_ops[-1:]] + [0])
+    pos = max([o.get("off", 0) for o in done_ops if o.get("op") == "pos"] + [0])
+    ended = max([o.get("n", 0) for o in done_ops if o.get("op") == "end"] + [0])
+    finished = {o.get("id") for o in done_ops if o.get("op") == "done"}
+    calls = {o["tid"]: o["id"] for o in done_ops if o.get("op") == "call" and o.get("tid") and o.get("id") not in finished}  # still running when it stopped
+    turn_of, early, buf = {}, {}, b""
     codex = "/.codex/" in canvas  # a Codex session's files live in Codex's folder; its rows are named by codex, not claude
     worker = Worker(os.environ.get("CANVAS_CODEX_MODEL", "gpt-6-luna") if codex else MODEL, codex=codex)
     worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh worker takes seconds, later ones about 0.6s
@@ -710,10 +736,11 @@ def render_loop(canvas, events):
             *lines, buf = buf.split(b"\n")
             pos += sum(len(line) + 1 for line in lines)
             facts, asks = [], []
-            for line in lines:
+            while lines:
+                line = lines.pop(0)
                 try:
                     ev = json.loads(line)
-                    kind, t = ev.get("hook_event_name"), ev["t"]
+                    kind, t, tid = ev.get("hook_event_name"), ev["t"], ev.get("tool_use_id")
                 except (ValueError, KeyError, AttributeError):
                     continue
                 if kind == "UserPromptSubmit":
@@ -723,27 +750,37 @@ def render_loop(canvas, events):
                     asks.append({"i": n, "prompt": clip(str(ev.get("prompt", "")), 500)})
                 elif kind == "PreToolUse":
                     n += 1
-                    calls[ev.get("tool_use_id")] = n
+                    calls[tid] = n
                     turn_of[n] = turn
-                    facts.append({"op": "call", "id": n, "t": t})
+                    facts.append({"op": "call", "id": n, "t": t, "tid": tid})
                     roomy = ev.get("tool_name") in ("ExitPlanMode", "AskUserQuestion")  # their input is content to draw
                     asks.append({"i": n, "tool": ev.get("tool_name"), "input": clip(ev.get("tool_input"), 3000 if roomy else 300)})
-                elif kind in ("PostToolUse", "PostToolUseFailure") and ev.get("tool_use_id") in calls:
-                    i, ok = calls.pop(ev["tool_use_id"]), kind == "PostToolUse"
+                    if tid in early:
+                        lines.insert(0, early.pop(tid))
+                elif kind in ("PostToolUse", "PostToolUseFailure"):
+                    if tid not in calls:  # hooks run in the background, so a fast call's result can be recorded before its start
+                        early[tid] = line
+                        continue
+                    i, ok = calls.pop(tid), kind == "PostToolUse"
                     facts.append({"op": "done", "id": i, "t": t, "ok": ok})
                     result = ev.get("tool_response") if ok else ev.get("error")
                     asks.append({"i": i, "ok": ok, "result": clip(json.dumps(result, ensure_ascii=False), 300)})
-                elif kind == "Stop":
-                    n += 1
+                elif kind in ("Stop", "StopFailure"):  # StopFailure: the turn ended on an API error, its message is the error
+                    n, ended = n + 1, turn
                     turn_of[n] = turn
                     facts.append({"op": "end", "n": turn, "t": t})
                     asks.append({"i": n, "stop": clip(str(ev.get("last_assistant_message", "")), 2000)})
+                elif kind in ("Notification", "SessionEnd") and ended < turn:
+                    # no Stop came (an interrupt sends none) and the agent sits idle or is gone: the turn is over all the same
+                    ended = turn
+                    facts.append({"op": "end", "n": turn, "t": t})
+            facts = [fact for fact in facts if fact not in redo]
             if facts:
                 append(canvas, *facts)  # timing facts go in at once; everything you read comes from the agent below
             drawn, t0, reply, answers = [], time.time(), "", []
             if asks:
                 reply = worker.ask("\n".join(json.dumps(a, ensure_ascii=False) for a in asks))
-                answers = objects(reply)
+                answers = [a for a in objects(reply) if isinstance(a.get("i"), int)]  # model output is untrusted: an answer has to name its event
                 for a in answers:
                     i = a.get("i")
                     if "title" in a and i in turn_of:
@@ -756,7 +793,7 @@ def render_loop(canvas, events):
                         drawn.append({"op": "chain", "id": i, "nodes": a["chain"], "at": a.get("at", 0)})
                     elif a.get("note"):
                         drawn.append({"op": "note", "id": i, "text": a["note"]})
-            mark = {"op": "pos", "off": pos}
+            mark = {"op": "pos", "off": pos, "i": n}
             if asks:
                 mark.update(s=round(time.time() - t0, 2), k=len(asks), model=worker.model or "codex")
                 # a missing note is fine (a call and its result may share one answer); anything else unanswered is a miss
@@ -776,6 +813,14 @@ def clean(s, n):
     # model output is untrusted: nothing unprintable (escape codes) may reach the terminal
     s = "".join(ch for ch in str(s) if ch.isprintable())
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def fit(s, n):
+    # like clean, but n counts columns: wide characters (CJK, emoji) take two
+    s = clean(s, n)
+    while wid(s) > n:
+        s = s[:-2] + "…"
+    return s
 
 
 def wid(s):
@@ -827,7 +872,7 @@ def pr_rows(prs, cols):
         cells.append((word, {"open": 78, "draft": 245, "merged": 141, "closed": 203}.get(word, 250), check, ccol, name, url))
     # always one line: status 8, checks 8, the full link, and the name gets what is left (at most 40)
     limit = min(40, cols - 24 - max(len(u) for u in shown))
-    names = [clean(name, limit) if limit >= 4 else "" for *_, name, _ in cells]
+    names = [fit(name, limit) if limit >= 4 else "" for *_, name, _ in cells]
     width = max(wid(n) for n in names)
     rows = [" " + c(col, clean("● " + word, 8).ljust(8)) + "  " + c(ccol, check.ljust(8)) + "  " + c(255, n + " " * (width - wid(n))) + "  " + c(75, url)
             for (word, col, check, ccol, _, url), n in zip(cells, names)]
@@ -835,10 +880,10 @@ def pr_rows(prs, cols):
 
 
 def fold(ops):
-    turns, calls, home, lat, model, miss, prs = [], {}, {}, [], MODEL, 0, []
+    turns, calls, home, lat, model, miss, prs, waiting = [], {}, {}, [], MODEL, 0, [], {}
 
     def new(n=0, t=None):
-        turns.append({"n": n, "t": t, "title": None, "calls": [], "chain": None, "pictures": [], "end": None, "summary": None})
+        turns.append({"n": n, "t": t, "title": None, "calls": [], "chain": None, "pictures": waiting.pop(n, []), "end": None, "summary": None})
         return turns[-1]
 
     for o in ops:
@@ -852,7 +897,7 @@ def fold(ops):
                 home[o["id"]] = turn
                 turn["calls"].append(calls[o["id"]])
             elif op == "done":
-                calls[o["id"]].update(end=o["t"], ok=o["ok"])
+                calls[o["id"]].update(end=max(o["t"], calls[o["id"]]["t"]), ok=o["ok"])
             elif op == "draw":
                 calls[o["id"]]["draw"] = o
             elif op == "note":
@@ -861,11 +906,10 @@ def fold(ops):
                 home[o["id"]]["chain"] = o  # a newer plan in the same turn replaces the older picture
                 calls[o["id"]]["draw"] = False
             elif op == "picture":
-                for turn in turns:  # a redraw keeps its number but leaves its old spot for the newest turn
-                    turn["pictures"] = [pic for pic in turn["pictures"] if o.get("num") is None or pic.get("num") != o["num"]]
-                for turn in turns:
-                    if turn["n"] == o["n"]:
-                        turn["pictures"].append(o)
+                for pics in [turn["pictures"] for turn in turns] + list(waiting.values()):  # a redraw keeps its number but leaves its old spot for the newest turn
+                    pics[:] = [pic for pic in pics if o.get("num") is None or pic.get("num") != o["num"]]
+                for pics in [turn["pictures"] for turn in turns if turn["n"] == o["n"]] or [waiting.setdefault(o["n"], [])]:
+                    pics.append(o)  # drawn before the renderer recorded its turn: it waits for that turn
                 if o.get("id") in calls and calls[o["id"]]["draw"] is None:
                     calls[o["id"]]["draw"] = False  # this call is shown as a picture, not as an arrow
             elif op in ("title", "summary", "end"):
@@ -895,7 +939,7 @@ def flow(n, frame, accent):
 
 def edge_rows(call, state, k, total, frame, now, arrow, cols):
     d = call["draw"]
-    col = COLORS.get(d.get("color"), 250)
+    col = COLORS.get(str(d.get("color")), 250)
     to, label = clean(d.get("to", "?"), 28), clean(d.get("label", ""), max(20, cols - 7))
     note = clean(call["note"], max(12, cols - arrow - wid(to) - 14)) if call["note"] else None  # whatever the row has left
     if state == "active":
@@ -916,7 +960,8 @@ def edge_rows(call, state, k, total, frame, now, arrow, cols):
 
 
 def chain_rows(chain, frame, cols):
-    nodes = [clean(x, 26) for x in chain.get("nodes", []) if isinstance(x, str)][:8]
+    nodes = chain.get("nodes")
+    nodes = [clean(x, 26) for x in (nodes if isinstance(nodes, list) else []) if isinstance(x, str)][:8]
     at = chain.get("at") if isinstance(chain.get("at"), int) else 0
     rows, top, mid, bot, used = [], "", "", "", 3
     for i, name in enumerate(nodes):
@@ -954,13 +999,12 @@ def tint(name):
 def art_rows(lines, frame, moving, age=99):
     # age: seconds since the drawing was sent; <grow> and <new> play out over it
     out = []
-    for y, line in enumerate([x for x in lines if isinstance(x, str)][:45]):
+    for y, line in enumerate([x for x in lines if isinstance(x, str)][:ROWS]):
         row, tags, x = "", [], 0
         for part in re.split(f"({TAG})", clean(line, 3000)):  # room for a tag on every character
-            tag = re.fullmatch(r"<(/?)([a-z#][a-z0-9#-]*)>", part)
-            if tag:
-                if not tag.group(1):
-                    tags.append(tag.group(2))
+            if re.fullmatch(TAG, part):
+                if part[1] != "/":
+                    tags.append(part[1:-1])
                 elif tags:
                     tags.pop()
                 continue
@@ -1263,6 +1307,79 @@ def selftest():
     PR_INFO[long] = {"number": 1234, "title": "A much longer pull request title that will not fit in forty columns", "state": "MERGED"}
     plain = [re.sub(r"\x1b\[[0-9;]*m", "", r) for r in pr_rows(["https://github.com/a/b/pull/7", long], 140)[1:]]
     assert [r.index("https://") for r in plain] == [63, 63] and plain[1].endswith(long) and plain[0][1:9] == "● open  " and "… " in plain[1]
+    plain = lambda rows: [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r) for r in rows]
+    assert plain(art_rows(["List<str> <html> <blue>x</blue>"], 0, False)) == ["   List<str> <html> x"]  # only the rules' tags are tags
+    grid = [r[2:] for r in FORMS.split("grid:")[1].split("plot:")[0].splitlines()[1:4]]
+    assert not only_list(grid) and only_list(["- one", "- two", "- three"])  # the book's own grid is a picture; a list is not
+    assert not only_list(["<dim>before</dim>          <white>after</white>", "retry 3 times   retry <new>once</new>", "timeout 30 s    timeout <new>5 s</new>"])
+    assert not has_shape("Put this in ci.yml.\n```yaml\nsteps:\n  - a\n  - b\n  - c\n  - d\n```\nDone.")  # code is not shape
+    wide = "https://github.com/a/b/pull/42"
+    PR_INFO[wide] = {"number": 42, "title": "ログイン画面のリダイレクトを修正する変更とテストの追加", "state": "OPEN"}
+    assert wid(plain(pr_rows([wide], 90))[1]) <= 90 and wid(fit("ログイン画面", 7)) <= 7  # wide characters are cut by columns
+    with contextlib.redirect_stdout(io.StringIO()):  # an entry from a model that went wrong must not stop the viewer
+        draw(*fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 1}, {"op": "draw", "id": 1, "to": "x", "color": ["blue"]},
+                    {"op": "call", "id": 2, "t": 1}, {"op": "chain", "id": 2, "nodes": None}]), 0)
+    late = fold([{"op": "picture", "n": 1, "num": 1, "art": []}, {"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 5}, {"op": "done", "id": 1, "t": 4, "ok": True}])[0][0]
+    assert len(late["pictures"]) == 1 and late["calls"][0]["end"] == 5  # a drawing waits for its turn; a result recorded first does not end before its call
+    keep, PANE = PANE, "wT:p1"  # the draw command and the renderer, against a pane that looks up: a state file, a live pid, a width
+    old, cwd, real = tempfile.tempdir, os.getcwd(), (Worker.start, Worker.ask)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            tempfile.tempdir = d
+            cv = os.path.join(d, "s.canvas")
+            for path, text in ((cv + ".pid", str(os.getpid())), (cv + ".cols", "100"), (state_path(), json.dumps({"canvas": cv}))):
+                open(path, "w").write(text)
+            append(cv + "-events", {"t": 1, "hook_event_name": "UserPromptSubmit"})  # the prompt is recorded, its turn not yet
+
+            def drawn(art, *args):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    draw_cmd(list(args) or ["--form", "flow", "t"], art)
+                return out.getvalue()
+
+            assert drawn("\n".join(["█"] * 46)).startswith("NOT drawn: your drawing is 46 rows") and drawn("\n".join(["█"] * 45)).startswith("drawn as drawing 1")
+            assert drawn("╭──────╮\n│☁️ AWS│\n╰──────╯").startswith("drawn") and drawn("┌────┐\n│ ok │\n└────┘").startswith("drawn")
+            assert drawn("╭─────────╮\n│ Vec<u8> │\n╰─────────╯").startswith("drawn") and drawn("╭───╮\n│a\tb│\n╰───╯").startswith("drawn")
+            assert load(cv)[-1]["art"][1] == "│a b│" and load(cv)[-1]["n"] == 1  # a tab is the space it stood for; the turn is counted from the prompts
+            assert drawn("█", "Release plan", "--form", "bars", "--as-is").startswith("drawn") and load(cv)[-1]["title"] == "Release plan"
+            assert drawn("█", "--form", "bars", "Again", "--redraw", "1").startswith("redrawn: drawing 1")
+            os.chdir(d)
+            append("bare.canvas", {"a": 1})  # a path with no folder in it
+            asked = [{"id": 1, "method": "tools/call", "params": ["draw"]}, {"id": 2, "method": "tools/call", "params": {"name": "paint"}},
+                     {"id": 3, "method": "tools/call", "params": {"name": "draw", "arguments": {"form": "bars", "art": "█"}}}]
+            sys.stdin, said = io.StringIO("".join(json.dumps(m) + "\n" for m in asked)), io.StringIO()
+            with contextlib.redirect_stdout(said):
+                mcp()
+            said = [json.loads(x) for x in said.getvalue().splitlines()]
+            assert [x.get("error", {}).get("code") for x in said] == [-32602, -32602, None] and load(cv)[-1]["title"] == ""
+
+            def rendered(name, ops, events, reply, until):
+                path = os.path.join(d, name)
+                Worker.start, Worker.ask = lambda self: None, lambda self, text: reply
+                append(path, *ops), append(path + "-events", *events)
+                threading.Thread(target=render_loop, args=(path, path + "-events"), daemon=True).start()
+                for _ in range(200):
+                    if any(o.get("op") == until for o in load(path)[len(ops):]):
+                        break
+                    time.sleep(0.02)
+                return [o for o in load(path) if o.get("op") != "pos"]
+
+            pre, post = {"hook_event_name": "PreToolUse", "tool_name": "Read"}, {"hook_event_name": "PostToolUse"}
+            idle, ask = {"hook_event_name": "Notification"}, {"t": 1, "hook_event_name": "UserPromptSubmit"}
+            got = rendered("a.canvas", [], [ask, {**post, "t": 2, "tool_use_id": "a"}, {**pre, "t": 2, "tool_use_id": "a"}, {**idle, "t": 3}, {**idle, "t": 4}],
+                           '{"i":[1],"title":"no"} {"i":1,"title":"T"}', "title")
+            # a result recorded before its call still ends it; a turn left without a Stop ends once the agent is idle; an answer with a broken i is skipped
+            assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "call", "id": 2, "t": 2, "tid": "a"}, {"op": "done", "id": 2, "t": 2, "ok": True},
+                           {"op": "end", "n": 1, "t": 3}, {"op": "title", "n": 1, "text": "T"}], got
+            # a viewer that stopped in the middle of a batch: its facts are not written twice, and a call it saw start still gets its result
+            first = [ask, {**pre, "t": 2, "tool_use_id": "a"}]
+            mark = {"op": "pos", "off": sum(len(json.dumps(e, ensure_ascii=False).encode()) + 1 for e in first), "i": 2}
+            left = [{"op": "turn", "n": 1, "t": 1}, {"op": "call", "id": 2, "t": 2, "tid": "a"}, mark, {"op": "call", "id": 3, "t": 3, "tid": "b"}]
+            got = rendered("b.canvas", left, first + [{**pre, "t": 3, "tool_use_id": "b"}, {**post, "t": 4, "tool_use_id": "a"}], "", "done")
+            assert got == [o for o in left if o is not mark] + [{"op": "done", "id": 2, "t": 4, "ok": True}], got
+        finally:
+            os.chdir(cwd)
+            tempfile.tempdir, PANE, sys.stdin, (Worker.start, Worker.ask) = old, keep, sys.__stdin__, real
     assert "sidecanvas draw tool" in INSTRUCT and "draw --" not in PRESENT and "ART_PROMPT" not in globals()
     print("ok")
 
