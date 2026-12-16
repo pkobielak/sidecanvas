@@ -298,7 +298,9 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 			shows: async (what: string, wanted: (turns: any[]) => unknown) => {
 				for (let k = 0; k < 100; k++) {
 					const state = page.seen.findLast((m) => m.turns)
-					if (state && wanted(state.turns)) return state
+					try {
+						if (state && wanted(state.turns)) return state
+					} catch {} // the turn asked about is not there yet
 					await Bun.sleep(50)
 				}
 				throw new Error('selftest: the page never showed ' + what)
