@@ -8,6 +8,7 @@ The events, as an adapter's hooks.json names them:
   rules           brief the model
   prompt          the CANVAS line; also where "canvas on" and "canvas off" are heard
   tool-start, tool-end, tool-fail
+  ask             a tool call waits for the human's approval
   stop            the turn ended with an answer; may send the model back
   stop-fail       the turn ended on an API error
   idle            the turn ended with no answer: the human interrupted it, the agent sits idle, or the session is gone
@@ -86,6 +87,8 @@ def run(h, event, ev, core=protocol.handle):
         return context("UserPromptSubmit", said.get("context")) if pane else None
     elif event == "tool-start":
         h.own(ev) or core("tool", {**call(), "phase": "start", "input": ev.get("tool_input"), "long": ev.get("tool_name") in LONG})
+    elif event == "ask":
+        h.own(ev) or core("tool", {**call(), "phase": "ask"})
     elif event == "tool-end":
         failed = h.failed(ev)
         said = core("tool", {**call(), "phase": "end", "ok": not failed, "output": ev.get("tool_response"), "command": (ev.get("tool_input") or {}).get("command"), "own": h.own(ev)})

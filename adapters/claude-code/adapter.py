@@ -78,6 +78,8 @@ def selftest():
     assert said == []  # nor does the shell draw command
     run("tool-start", {"tool_name": "AskUserQuestion", "tool_use_id": "t1", "tool_input": {"q": 1}})
     assert said.pop() == ("tool", {"session": "s", "dir": "/d", "adapter": "claude-code", "id": "t1", "name": "AskUserQuestion", "phase": "start", "input": {"q": 1}, "long": True})
+    run("ask", {"tool_name": "Bash", "tool_use_id": "t2"})
+    assert said.pop() == ("tool", {"session": "s", "dir": "/d", "adapter": "claude-code", "id": "t2", "name": "Bash", "phase": "ask"})  # a call waits for approval
     assert run("prompt", {"prompt": "x", "agent_id": "a1"}) is None and said == []  # a subagent's events are not the session's
     real, herdr.canvas_of = herdr.canvas_of, lambda pane: "/d/s.canvas"
     try:

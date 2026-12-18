@@ -124,6 +124,7 @@ def render_loop(canvas, events, worker=None):
     ended = max([o.get("n", 0) for o in done_ops if o.get("op") == "end"] + [0])
     finished = {o.get("id") for o in done_ops if o.get("op") == "done"}
     calls = {o["tid"]: o["id"] for o in done_ops if o.get("op") == "call" and o.get("tid") and o.get("id") not in finished}  # still running when it stopped
+    names = {o["id"]: o.get("tool") for o in done_ops if o.get("op") == "call"}
     turn_of, early, buf = {}, {}, b""
     worker and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
     open(events, "ab").close()
@@ -150,16 +151,22 @@ def render_loop(canvas, events, worker=None):
                     turn_of[n] = turn
                     facts.append({"op": "turn", "n": turn, "t": t})
                     asks.append({"i": n, "prompt": clip(str(ev.get("text", "")), 500)})
-                elif kind in ("tool-start", "tool-end") and not worker:
+                elif kind in ("tool-start", "tool-end", "tool-ask") and not worker:
                     continue  # nobody to name rows: the canvas shows drawings only
                 elif kind == "tool-start":
                     n += 1
                     calls[tid] = n
                     turn_of[n] = turn
-                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": clip(str(ev.get("name") or ""), 40), "hint": hint(ev.get("input"))})
+                    names[n] = clip(str(ev.get("name") or ""), 40)
+                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": names[n], "hint": hint(ev.get("input"))})
                     asks.append({"i": n, "tool": ev.get("name"), "input": clip(ev.get("input"), 3000 if ev.get("long") else 300)})
                     if tid in early:
                         lines.insert(0, early.pop(tid))
+                elif kind == "tool-ask":
+                    # the human is asked to approve a running call: the one named, or the newest one of that tool
+                    asked = [calls[tid]] if tid in calls else [i for i in calls.values() if names.get(i) == clip(str(ev.get("name") or ""), 40)]
+                    if asked:
+                        facts.append({"op": "wait", "id": max(asked), "t": t})
                 elif kind == "tool-end":
                     if tid not in calls:  # adapters may report in the background, so a fast call's result can be recorded before its start
                         early[tid] = line
@@ -224,6 +231,8 @@ def fold(ops):
                 turn["calls"].append(calls[o["id"]])
             elif op == "done":
                 calls[o["id"]].update(end=max(o["t"], calls[o["id"]]["t"]), ok=o["ok"])
+            elif op == "wait":
+                calls[o["id"]]["wait"] = o["t"]
             elif op == "draw":
                 calls[o["id"]]["draw"] = o
             elif op == "note":
@@ -306,6 +315,9 @@ def selftest():
             left = [{"op": "turn", "n": 1, "t": 1}, {**called, "id": 2, "t": 2, "tid": "a"}, mark, {**called, "id": 3, "t": 3, "tid": "b"}]
             got = rendered("b.canvas", left, first + [{**pre, "t": 3, "id": "b"}, {**post, "t": 4, "id": "a"}], "", "done")
             assert got == [o for o in left if o is not mark] + [{"op": "done", "id": 2, "t": 4, "ok": True}], got
+            # a call the human is asked to approve is marked as waiting, found by its tool when the harness gives no id
+            got = rendered("w.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {"t": 3, "kind": "tool-ask", "name": "Read"}, {"t": 3, "kind": "tool-ask", "name": "Other"}, {**post, "t": 4, "id": "a"}], "", "done")
+            assert [o for o in got if o["op"] == "wait"] == [{"op": "wait", "id": 2, "t": 3}] and fold(got)[0][0]["calls"][0]["wait"] == 3, got
             # the model's last message ends the turn and is summed up; without a namer there are turns and no rows
             got = rendered("c.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {"t": 3, "kind": "turn-end", "aborted": False, "text": "done"}], "", "end", namer=None)
             assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "end", "n": 1, "t": 3}], got

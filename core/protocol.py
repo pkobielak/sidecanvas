@@ -26,7 +26,8 @@ Every message except `rules` names its session:
              out: ok, text (the drawing's number, or why it was not drawn)
   tool       optional: a tool call started or ended
              in:  id, phase ("start" or "end"), name, input; on end ok and output; optional command (a shell call's
-                  command line), own (the canvas's own draw call: no row for it), long (its input is content to read in full)
+                  command line), own (the canvas's own draw call: no row for it), long (its input is content to read in full).
+                  Also phase "ask": the human is being asked to approve a started call (name; id if the harness gives one)
              out: optional context: a reminder to update a drawing that went stale
   turn-end   the turn ended
              in:  text (the model's last message), again (this turn was itself a go-back), aborted (it ended without an
@@ -107,6 +108,9 @@ def draw(msg):
 
 def tool(msg):
     canvas = store.canvas_of(msg)
+    if msg.get("phase") == "ask":
+        store.append(canvas + "-events", {"t": time.time(), "kind": "tool-ask", "id": msg.get("id"), "name": msg.get("name")})
+        return {}
     end = msg.get("phase") == "end"
     if not msg.get("own"):  # the drawing itself shows up as a picture, not as a row
         rec = {"ok": bool(msg.get("ok")), "output": msg.get("output")} if end else {"name": msg.get("name"), "input": msg.get("input"), "long": bool(msg.get("long"))}

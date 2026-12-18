@@ -102,7 +102,8 @@ def edge_rows(call, state, k, total, frame, now, arrow, cols):
     note = clean(call["note"], max(12, cols - arrow - wid(to) - 14)) if call["note"] else None  # whatever the row has left
     if state == "active":
         line, head, label = flow(arrow, frame, col), c(col, "▶", bold=True), c(255, label, bold=True)
-        status = c(221, f"{SPIN[frame // 2 % 4]} {now - call['t']:.1f}s")
+        # nothing tells us when the human answered, so this says what is known: they were asked
+        status = c(221, (f"◐ asked for your approval " if call.get("wait") else f"{SPIN[frame // 2 % 4]} ") + f"{now - call['t']:.1f}s", bold=bool(call.get("wait")))
     elif state == "ok":
         line, head, label = c(71, "━" * arrow), c(71, "▶"), c(250, label)
         status = c(78, "✔ " + (note or f"{call['end'] - call['t']:.1f}s"))

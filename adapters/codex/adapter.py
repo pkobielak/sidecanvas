@@ -124,7 +124,7 @@ def selftest():
             H.pane = real_pane
         assert [m["ok"] for m in said] == [False, True]  # a command that exited with an error is a failed call
     events = set(json.load(open(os.path.join(os.path.dirname(ME), "hooks.json")))["hooks"])  # Codex ignores an event it does not know, without a word
-    assert events == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "Interrupt", "SessionEnd"}, events
+    assert events == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SessionEnd"}, events
     assert "shell command" not in rules.instruct(H.extra) and re.match(hookshape.SWITCH, "canvas off") and not re.match(hookshape.SWITCH, "canvas off please")
     print("ok")
 
