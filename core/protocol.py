@@ -231,7 +231,7 @@ def selftest():
             assert [e["kind"] for e in load(cv + "-events")] == ["prompt", "turn-end"]
             assert handle("screen", {**s, "up": False}) == {} and handle("prompt", {**s, "text": "x"}) == {"context": rules.OFF}  # switched off
             handle("screen", {**s, "up": True, "cols": 100, "pid": os.getpid()})
-            assert handle("prompt", {**s, "text": "x"})["context"].startswith("CANVAS on, 100 columns. Anything with shape")
+            assert handle("prompt", {**s, "text": "x"})["context"].startswith("CANVAS on, 100 columns, 45 rows. Anything with shape")
             handle("turn-end", {**s, "text": "| a | b |\n|---|---|\n| 1 | 2 |", "again": True})
             assert handle("prompt", {**s, "text": "x"})["context"].endswith(rules.TABLE)  # the last answer had a table in its text
             os.remove(cv + "-events")

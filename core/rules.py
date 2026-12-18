@@ -4,6 +4,7 @@ An adapter may add two things of its own to the rules (the `extra` of the rules 
   tool_hint   how the model finds the draw tool in this harness; it follows the words "the sidecanvas draw tool"
   fallback    lines that say how to draw when the tool is missing (a shell command of the adapter's), ending in a newline
 """
+from core.checks import ROWS
 
 FORMS = """FORMS: choose the form by what the content is ABOUT, then name it as the drawing's form.
 The drawing is fully free: these forms are a starting vocabulary, not a menu. Size them to your content, combine several in one drawing, bend them, or leave them behind and draw a picture of the idea itself. Any word works as a form name.
@@ -73,7 +74,7 @@ What goes where:
 Make each drawing BEFORE the text that refers to it. An answer may use several drawings, one idea each. Skip drawing only for a reply of a few lines. A hook sends you back if a longer answer has no drawing.
 Draw with the sidecanvas draw tool{tool_hint}. It takes: form, title (at most 6 words), art (the drawing, one row per line), and redraw (a drawing's number) to send a changed drawing again in place of a new one.
 {fallback}The drawing is free-form text art. Before each drawing ask what the content is ABOUT (amounts, time, a share, a place, two measures, one number, a difference, connections, a build) and draw the form that shows exactly that; the forms and their examples are at the end of these rules. Boxes with arrows and tables are only two of the forms: use them when the content really is connections or exact values, never by default. A drawing without a form is refused.
-Width: every prompt comes with a CANVAS line giving the pane's current width in columns; stay within it (84 if you have none). At most 40 lines tall. Spaces, never tabs.
+Width: every prompt comes with a CANVAS line giving the pane's current width in columns; stay within it (84 if you have none). The same line gives the most rows a drawing may have. Spaces, never tabs.
 Boxes use light lines: ─ │ ╭ ╮ ╰ ╯. Connections use heavy lines and arrowheads: ━ ┃ ┏ ┓ ┗ ┛ ┣ ┫ ┳ ┻ ╋ ▶ ◀ ▼ ▲ (the canvas animates these). Put a short label next to each connection.
 Colour with tags like <blue>text</blue>; tags take no width. Colour each thing by what kind of thing it is.
 A box's text may start with one emoji; an emoji takes exactly 2 columns. Alignment must be exact: every box closed, every vertical line in the same column on every row it crosses. A drawing is refused when a box side (│) does not start and end at a corner or junction, and tells you which row is off.
@@ -102,7 +103,7 @@ def instruct(extra=None):
 
 
 def canvas_line(cols):
-    return f"CANVAS on, {cols or 84} columns. " + PRESENT
+    return f"CANVAS on, {cols or 84} columns, {ROWS} rows. " + PRESENT
 
 
 OFF = "CANVAS off: there is no canvas pane. Give complete text answers and do not draw."
