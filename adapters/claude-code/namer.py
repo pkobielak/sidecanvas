@@ -1,4 +1,4 @@
-"""Names tool-call rows with Claude Code's own cheap model: one long-lived `claude -p` process (see viewers/rows.py)."""
+"""Names tool-call rows with Claude Code's own cheap model: one long-lived `claude -p` process (see core/rows.py)."""
 import json, os
 
 MODEL = os.environ.get("CANVAS_MODEL", "haiku")

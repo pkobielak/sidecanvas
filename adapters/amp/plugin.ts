@@ -9,7 +9,7 @@
 // What is Amp's own:
 // - There is no context for a whole session, so the rules ride on a thread's first prompt.
 // - The screen is ours to serve: a small server in this process, shared as a portal, opened beside the transcript.
-//   The page says how wide it is. What it shows comes from `viewers/rows.py feed`, one process per thread.
+//   The page says how wide it is. What it shows comes from `core/rows.py feed`, one process per thread.
 // - Rows are named by Claude Code's namer, as on a laptop (0.5s an answer; through Amp's own models it took 1.5s to 12s).
 //   Amp keeps a linked subscription out of orbs, so the human puts a token for it into the orb's secrets, as
 //   CC_OAUTH_TOKEN. Without it the canvas shows drawings and turns, and no rows.
@@ -40,7 +40,6 @@ const python: Core = (message, msg) => {
 }
 
 export default function sidecanvas(amp: PluginAPI, core: Core = python) {
-	if (process.env.CANVAS_RENDERER) return // the namer's own amp process loads plugins too: it is not a session
 	const dir = amp.system.cacheDirectory
 	mkdirSync(dir, { recursive: true })
 	const where = (thread: string) => ({ session: thread, dir, adapter: 'amp' })
@@ -70,7 +69,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 		;(async () => {
 			const whose = await namer
 			if (feeds.get(thread) !== f) return // switched off meanwhile
-			const p = (f.p = Bun.spawn(['python3', join(ROOT, 'viewers/rows.py'), 'feed', join(dir, thread + '.canvas'), ...whose], {
+			const p = (f.p = Bun.spawn(['python3', join(ROOT, 'core/rows.py'), 'feed', join(dir, thread + '.canvas'), ...whose], {
 				env: { ...process.env, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) },
 				stdout: 'pipe',
 				stderr: 'ignore',
@@ -334,6 +333,7 @@ for line in sys.stdin:
 	for (const step of script.slice(1)) {
 		if (step.message === 'prompt') answers.push(await scripted.turn(step.in.text))
 		if (step.message === 'draw') answers.push(await scripted.draw(step.in))
+		if (step.message === 'tool') answers.push(await (step.in.phase === 'end' ? scripted.ends(step.in.id, step.in.name, step.in.output) : scripted.starts(step.in.id, step.in.name, step.in.input)))
 		if (step.message === 'turn-end') answers.push(scripted.end(step.in.again ? MARK + 'go back' : 'a prompt', step.in.text))
 	}
 	assert(said.length === script.length, 'it says as many messages as the script has: ' + said.map((m) => m.message))
@@ -341,11 +341,12 @@ for line in sys.stdin:
 		const same = said[k].message === step.message && Object.entries(step.in).every(([key, value]) => JSON.stringify(said[k].in[key]) === JSON.stringify(value))
 		assert(same, `message ${k} is the scripted ${step.message}: ${JSON.stringify(said[k])}`)
 	})
-	const [tool, prompt, refused, drawn, redrawn, back, done] = answers
+	const [tool, prompt, refused, drawn, redrawn, started, ended, back, done] = answers
 	assert(tool.name === DRAW && tool.description === script[0].out.tool.description, "the draw tool carries the core's description")
 	assert(prompt.message.content === script[0].out.text + '\n\n' + script[1].out.context, 'the first prompt carries the rules and the CANVAS line')
 	assert(refused === script[2].out.text && drawn === script[3].out.text && redrawn === script[4].out.text, "a draw call answers with the core's text")
-	assert(back.action === 'continue' && back.userMessage === MARK + script[5].out.go_back && done === undefined, 'a go-back is a marked new turn, sent once')
+	assert(started.action === 'allow' && ended.output === script[6].in.output + '\n\n' + script[6].out.context, "a call is let through, and its result carries the core's reminder")
+	assert(back.action === 'continue' && back.userMessage === MARK + script[7].out.go_back && done === undefined, 'a go-back is a marked new turn, sent once')
 
 	// without a token for the namer there are turns and drawings, and no rows
 	const plain = load('T-plain')

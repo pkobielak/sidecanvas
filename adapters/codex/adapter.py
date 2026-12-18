@@ -81,17 +81,19 @@ def selftest():
     native = {"rules": lambda i: ["rules", {"hook_event_name": "SessionStart", "session_id": "abc"}],
               "prompt": lambda i: ["prompt", {"hook_event_name": "UserPromptSubmit", "session_id": "abc", "prompt": i["text"]}],
               "draw": mcp,
+              "tool": lambda i: ["tool-end" if i["phase"] == "end" else "tool-start", {"tool_name": i["name"], "tool_use_id": i["id"], "tool_input": i.get("input"), "tool_response": i.get("output"), "session_id": "abc"}],
               "turn-end": lambda i: ["stop", {"hook_event_name": "Stop", "session_id": "abc", "last_assistant_message": i["text"], "stop_hook_active": i.get("again", False)}]}
     real, herdr.agent_panes = herdr.agent_panes, lambda agent, cwd: ["w9:p1"]
     try:
-        rules_, prompt, refused, drawn, redrawn, back, done = hookshape.replay(H, [native[s["message"]](s["in"]) for s in script], script)
+        rules_, prompt, refused, drawn, redrawn, started, ended, back, done = hookshape.replay(H, [native[s["message"]](s["in"]) for s in script], script)
     finally:
         herdr.agent_panes = real
     out = lambda k: script[k]["out"]
     assert rules_ == {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": out(0)["text"]}}
     assert prompt == {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": out(1)["context"]}}
     assert refused["result"]["isError"] is True and drawn["result"]["isError"] is False and redrawn["result"]["content"][0]["text"] == out(4)["text"]
-    assert back == {"decision": "block", "reason": out(5)["go_back"]} and done is None
+    assert started is None and ended == {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": out(6)["context"]}}
+    assert back == {"decision": "block", "reason": out(7)["go_back"]} and done is None
     # what only this adapter does
     with tempfile.TemporaryDirectory() as d:
         old, tempfile.tempdir = tempfile.tempdir, d

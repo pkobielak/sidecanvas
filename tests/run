@@ -2,7 +2,7 @@
 # Every self-check: the core, the viewers, and each adapter against the shared scripted session (tests/session.json).
 cd "$(dirname "$0")/.." || exit 1
 failed=0
-for check in "python3 canvas.py" "python3 viewers/rows.py" "python3 viewers/terminal.py" "python3 viewers/herdr.py" "python3 adapters/claude-code/adapter.py" "python3 adapters/codex/adapter.py" "bun adapters/amp/plugin.ts"; do
+for check in "python3 canvas.py" "python3 core/rows.py" "python3 viewers/terminal.py" "python3 viewers/herdr.py" "python3 adapters/claude-code/adapter.py" "python3 adapters/codex/adapter.py" "bun adapters/amp/plugin.ts"; do
 	printf '%-42s ' "$check"
 	if out=$($check selftest 2>&1); then echo ok; else echo FAILED; echo "$out"; failed=1; fi
 done

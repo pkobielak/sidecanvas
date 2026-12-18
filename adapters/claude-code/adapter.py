@@ -61,14 +61,16 @@ def selftest():
     native = {"rules": lambda i: ["rules", {"hook_event_name": "SessionStart", "source": "startup"}],
               "prompt": lambda i: ["prompt", {"hook_event_name": "UserPromptSubmit", "prompt": i["text"]}],
               "draw": mcp,
+              "tool": lambda i: ["tool-end" if i["phase"] == "end" else "tool-start", {"tool_name": i["name"], "tool_use_id": i["id"], "tool_input": i.get("input"), "tool_response": i.get("output")}],
               "turn-end": lambda i: ["stop", {"hook_event_name": "Stop", "last_assistant_message": i["text"], "stop_hook_active": i.get("again", False)}]}
-    rules_, prompt, refused, drawn, redrawn, back, done = hookshape.replay(H, [native[s["message"]](s["in"]) for s in script], script)
+    rules_, prompt, refused, drawn, redrawn, started, ended, back, done = hookshape.replay(H, [native[s["message"]](s["in"]) for s in script], script)
     out = lambda k: script[k]["out"]
     assert rules_ == {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": out(0)["text"]}}
     assert prompt == {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": out(1)["context"]}}
     assert refused["result"] == {"content": [{"type": "text", "text": out(2)["text"]}], "isError": True}
     assert drawn["result"]["isError"] is False and redrawn["result"]["content"][0]["text"] == out(4)["text"]
-    assert back == {"decision": "block", "reason": out(5)["go_back"]} and done is None
+    assert started is None and ended == {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": out(6)["context"]}}
+    assert back == {"decision": "block", "reason": out(7)["go_back"]} and done is None
     # what only this adapter does
     said = []
     core = lambda name, msg: said.append((name, msg)) or {"text": "drawn"}

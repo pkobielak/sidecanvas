@@ -1,5 +1,5 @@
 """Names tool-call rows with Codex's own cheap model: one thread in a long-lived `codex app-server`, so it remembers
-the rows it named (see viewers/rows.py)."""
+the rows it named (see core/rows.py)."""
 import json, os, tempfile
 
 MODEL = os.environ.get("CANVAS_CODEX_MODEL", "gpt-6-luna")

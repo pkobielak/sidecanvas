@@ -86,8 +86,8 @@ Python standard library only; the Amp adapter is TypeScript, as Amp requires.
 
 | Part | Role |
 |---|---|
-| `core/` | the canvas itself: the drawing rules, the checks a drawing must pass, when the model is sent back, a session's files. It knows no harness and no screen |
-| `viewers/` | what shows a session's canvas: `rows.py` names tool calls and folds the session into turns, `terminal.py` paints them in a pane, `herdr.py` opens and finds that pane, `web.html` is the page for Amp |
+| `core/` | the canvas itself: the drawing rules, the checks a drawing must pass, when the model is sent back, a session's files, and `rows.py`, which names tool calls and folds the session into turns. It knows no harness and no screen |
+| `viewers/` | what shows a session's canvas: `terminal.py` paints it in a pane, `herdr.py` opens and finds that pane, `web.html` is the page for Amp |
 | `adapters/` | one folder per harness with its screen: `claude-code`, `codex`, `amp`. An adapter translates its harness's events into the core's messages and the answers back |
 | `canvas.py` | the command line over `core/` |
 

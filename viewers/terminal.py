@@ -9,7 +9,7 @@
 It reads the session's files (core/store.py) and nothing else of the session. While it runs as `live` it is the
 session's screen and says so in the screen record: up, its width, its process.
 
-What it paints beside the drawings (turns, named rows) comes from viewers/rows.py, with the adapter's namer,
+What it paints beside the drawings (turns, named rows) comes from core/rows.py, with the adapter's namer,
 adapters/<adapter>/namer.py. Without a namer the canvas shows drawings only.
 """
 import contextlib, io, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, tty
@@ -18,8 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from core.checks import ROWS, TAG, clean, wid
 from core.store import append, load, set_screen
-from viewers import rows
-from viewers.rows import Worker, fold, namer_of, render_loop
+from core import rows
+from core.rows import Worker, fold, namer_of, render_loop
 
 E = "\x1b["
 COLORS = {"orange": 214, "blue": 75, "green": 114, "purple": 141, "cyan": 80, "yellow": 221, "pink": 211, "grey": 250, "white": 255, "red": 203}

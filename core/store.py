@@ -1,8 +1,8 @@
-"""A session's files. The core writes them, the viewers read them.
+"""A session's files. The core writes them, the viewers read them (a viewer runs core/rows.py, which writes the named rows).
 
 For a session named S in folder D (both come with every message):
   D/S.canvas          what a viewer shows: one JSON object per line, append-only (public, see core/protocol.py)
-  D/S.canvas-events   what happened in the session: prompts, tool calls, turn ends; the terminal viewer names rows from it
+  D/S.canvas-events   what happened in the session: prompts, tool calls, turn ends; core/rows.py names rows from it
   D/S.canvas.screen   what the session's screen last said about itself: up or not, its width, the process that shows it
   D/S.canvas.viewer   where the terminal viewer's code is now (viewers/herdr.py writes it, the viewer follows it)
 """
