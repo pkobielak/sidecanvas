@@ -14,6 +14,7 @@
 //   Amp keeps a linked subscription out of orbs, so the human puts a token for it into the orb's secrets, as
 //   CC_OAUTH_TOKEN. Without it the canvas shows drawings and turns, and no rows.
 // - A go-back is a new turn started by the plugin; it is marked so that it is sent only once.
+// - A Task subagent's tool calls arrive as the thread's own; they are told apart by the thread's messages and get no row.
 // - The switch is the message "canvas off" or "canvas on". There is no pull request bar.
 import type { PluginAPI } from '@ampcode/plugin'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -49,7 +50,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 
 	// what a thread is to the canvas, kept as empty files so that it outlives this process
 	const mark = (thread: string, what: 'briefed' | 'off') => join(dir, `${thread}.${what}`)
-	const known = (thread: string) => existsSync(mark(thread, 'briefed')) // it has a canvas; a Task subagent's thread never has
+	const known = (thread: string) => existsSync(mark(thread, 'briefed')) // it has a canvas
 	const off = (thread: string) => existsSync(mark(thread, 'off'))
 	const widths = new Map<string, number>()
 	// up for as long as this process serves the page, and down while the canvas is switched off
@@ -201,15 +202,30 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 
 	// tool calls become rows. No command line is passed on: it only feeds the pull request bar, which Amp does not have.
 	const watched = (thread: string) => known(thread) && !off(thread)
-	amp.on('tool.call', (event) => {
+	// a Task subagent's calls come with the parent's thread and nothing that tells them apart; the canvas shows this
+	// agent's calls only, and those are the ones the thread's own last messages hold. Asked once per call, about 0.3s.
+	const mine = new Map<string, Promise<boolean>>()
+	const own = (id: string, ctx: any) => {
+		const asked = mine.get(id) ?? Promise.resolve(ctx.thread.messages({ from: 'end', limit: 5 })).then(
+			(messages) => JSON.stringify(messages).includes(id),
+			(e) => (amp.logger.log('sidecanvas: could not tell whose call this is, no row for it:', String(e)), false),
+		)
+		mine.set(id, asked)
+		return asked
+	}
+	amp.on('tool.call', (event, ctx) => {
 		const thread = event.thread.id
-		if (event.tool !== DRAW && watched(thread)) core('tool', { ...where(thread), id: event.toolUseID, phase: 'start', name: event.tool, input: event.input })
+		// not waited for: the tool must not start later because of the canvas
+		if (event.tool !== DRAW && watched(thread)) own(event.toolUseID, ctx).then((yes) => yes && core('tool', { ...where(thread), id: event.toolUseID, phase: 'start', name: event.tool, input: event.input }))
 		return { action: 'allow' }
 	})
 	const owed = new Map<string, string>()
-	amp.on('tool.result', (event) => {
+	amp.on('tool.result', async (event, ctx) => {
 		const thread = event.thread.id
 		if (!watched(thread)) return
+		const yes = await own(event.toolUseID, ctx)
+		mine.delete(event.toolUseID)
+		if (!yes) return
 		const ok = event.status === 'done' && !(Number((event.output as any)?.exitCode) > 0) // a shell command that failed is still "done" to Amp
 		const said = core('tool', { ...where(thread), id: event.toolUseID, phase: 'end', name: event.tool, ok, output: event.output ?? event.error, own: event.tool === DRAW })
 		// the reminder to update a drawing that went stale rides on the next result that carries text: plain, or a shell's {output}
@@ -272,7 +288,8 @@ for line in sys.stdin:
 			page.ws.onopen = () => page.ws!.send('{"cols":90}')
 			page.ws.onmessage = (e) => page.seen.push(JSON.parse(String(e.data)))
 		}
-		const ctx = { thread: { id: thread }, ui: { perform } }
+		const asked: string[] = [] // the tool calls this thread's own agent made; a subagent's (ids starting with sub) are not among its messages
+		const ctx = { thread: { id: thread, messages: async () => asked }, ui: { perform } }
 		sidecanvas({
 			system: { cacheDirectory: cache, workspaceRoot: null },
 			logger: { log: console.log },
@@ -280,15 +297,15 @@ for line in sys.stdin:
 			onDispose() {},
 			registerTool: (definition: any) => (draw = definition),
 		} as any, core)
-		const call = (toolUseID: string, tool: string, input: object) => ({ thread: ctx.thread, toolUseID, tool, input })
+		const call = (toolUseID: string, tool: string, input: object) => (toolUseID.startsWith('sub') || asked.push(toolUseID), { thread: ctx.thread, toolUseID, tool, input })
 		return {
 			page,
 			turn: (message: string) => on['agent.start']({ thread: ctx.thread, message }, ctx),
 			end: (message: string, said: string, status = 'done') => on['agent.end']({ thread: ctx.thread, message, status, messages: [{ role: 'assistant', content: [{ type: 'text', text: said }] }] }),
 			draw: (input: object) => draw.execute(input, ctx),
 			tool: () => draw,
-			starts: (id: string, tool: string, input: object) => on['tool.call'](call(id, tool, input)),
-			ends: (id: string, tool: string, output: unknown, status = 'done') => on['tool.result']({ ...call(id, tool, {}), status, output }),
+			starts: (id: string, tool: string, input: object) => on['tool.call'](call(id, tool, input), ctx),
+			ends: (id: string, tool: string, output: unknown, status = 'done') => on['tool.result']({ ...call(id, tool, {}), status, output }, ctx),
 			// what the page shows, once it shows what is asked for
 			shows: async (what: string, wanted: (turns: any[]) => unknown) => {
 				for (let k = 0; k < 100; k++) {
@@ -349,8 +366,10 @@ for line in sys.stdin:
 	const served = await fetch(real.page.url)
 	assert(served.ok && (await served.text()).includes('<title>Canvas</title>'), 'the page is served')
 	assert(real.starts('a', 'Read', { path: 'README.md' }).action === 'allow' && real.starts('b', 'Read', { path: 'gone.md' }).action === 'allow', 'a tool call is let through')
-	await real.shows('two running calls', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null && t.calls[0].tool === 'Read' && t.calls[0].hint === 'README.md')
-	assert(real.ends('a', 'Read', { text: 'file' }) === undefined && real.ends('b', 'shell_command', { output: 'cat: no such file', exitCode: 1 }) === undefined, 'a result is left as it is')
+	real.starts('sub1', 'shell_command', { command: 'echo from a subagent' })
+	assert((await real.ends('sub1', 'shell_command', { output: 'x', exitCode: 0 })) === undefined, "a subagent's call is let through")
+	await real.shows('two running calls, and no row for the subagent\'s', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null && t.calls[0].tool === 'Read' && t.calls[0].hint === 'README.md')
+	assert((await real.ends('a', 'Read', { text: 'file' })) === undefined && (await real.ends('b', 'shell_command', { output: 'cat: no such file', exitCode: 1 })) === undefined, 'a result is left as it is')
 	real.starts('c', 'todo_write', {})
 	await real.shows('how the calls ended, and the plan', ([t]) => t.calls[0].ok === true && t.calls[0].note === 'read' && t.calls[1].ok === false && t.calls[1].note === 'no such file' && t.chain?.nodes.length === 3)
 	assert(readFileSync(join(cache, 'claude.asked'), 'utf8').includes('"path": "README.md"'), "the rows are named by Claude Code's namer")
@@ -363,11 +382,11 @@ for line in sys.stdin:
 	const art = '╭────────╮ asks  ╭────────╮\n│ <blue>client</blue> │━━━━━━▶│ <working>server</working> │\n╰────────╯       ╰────────╯\n<grow>████████</grow> 📄 <on-green> ok </on-green> <new>changed</new>'
 	assert((await real.draw({ form: 'flow', title: 'Two boxes', art, session: 'elsewhere', dir: '/tmp' })).startsWith('drawn as drawing 1'), 'a drawing is drawn, in this thread whatever the model sends')
 	real.starts('d', DRAW, {})
-	for (let k = 0; k < 5; k++) assert(real.ends('d' + k, DRAW, { drawn: true }) === undefined, 'a result that is not text carries no reminder')
-	const reminded = real.ends('e', 'shell_command', { output: 'text', exitCode: 0 }).output
+	for (let k = 0; k < 5; k++) assert((await real.ends('d' + k, DRAW, { drawn: true })) === undefined, 'a result that is not text carries no reminder')
+	const reminded = (await real.ends('e', 'shell_command', { output: 'text', exitCode: 0 })).output
 	assert(reminded.output.startsWith('text\n\nCANVAS: drawing 1') && reminded.exitCode === 0, 'the reminder about a stale drawing rides on the next result with text')
-	for (let k = 5; k < 9; k++) real.ends('d' + k, DRAW, { drawn: true })
-	assert(real.ends('g', 'Read', 'plain').output.startsWith('plain\n\nCANVAS: drawing 1'), 'on plain text as well')
+	for (let k = 5; k < 9; k++) await real.ends('d' + k, DRAW, { drawn: true })
+	assert((await real.ends('g', 'Read', 'plain')).output.startsWith('plain\n\nCANVAS: drawing 1'), 'on plain text as well')
 	assert(real.end('again', long).userMessage.includes('in progress'), 'a turn may not end on a part in progress')
 	assert((await real.draw({ form: 'flow', title: 'Two boxes', art: art.replace(/working>/g, 'green>'), redraw: 1 })).startsWith('redrawn'), 'a redraw keeps the number')
 	assert(real.end('again', long) === undefined, 'an answer with a finished drawing passes')
