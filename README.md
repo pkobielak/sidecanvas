@@ -48,15 +48,32 @@ Start `codex` inside herdr. Codex asks you to review the plugin's hooks: trust t
 
 In [Amp](https://ampcode.com)'s web app the canvas is a page in the thread's Portal tab, for threads that run in an orb or on a runner. That machine needs `python3`. The repository is the plugin: Amp starts at its `index.ts`.
 
+**For all your threads, and only yours.** Amp keeps a Git repository of personal plugins for each user and loads it in every thread that user runs, whatever the project. Put this repository there as a folder named `sidecanvas`:
+
+```sh
+amp git-setup                        # lets git push to repositories Amp hosts
+amp plugins repositories             # prints the address of your "User Plugins" repository
+mkdir amp-plugins && cd amp-plugins && git init -b main
+git remote add origin <that address>
+git pull origin main                 # skip this the first time: the repository appears with your first push
+rm -rf sidecanvas && mkdir sidecanvas
+curl -sL https://github.com/pkobielak/sidecanvas/archive/refs/heads/main.tar.gz | tar -xz --strip-components 1 -C sidecanvas
+git add -A && git commit -m "sidecanvas" && git push -u origin main
+```
+
+A new thread loads what you pushed; a running one needs Amp's "reload configuration". To update, run the last three lines again. Other members of your workspace do not get it.
+
+Other places:
+
 | Where it should work | Install |
 |---|---|
-| everywhere you use Amp | in a thread, ask Amp: `Add the repository https://github.com/pkobielak/sidecanvas to my personal plugins, as a directory plugin named sidecanvas.` |
-| one machine | `git clone https://github.com/pkobielak/sidecanvas ~/.config/amp/plugins/sidecanvas` |
+| one machine (the CLI or a runner there, not orbs) | `git clone https://github.com/pkobielak/sidecanvas ~/.config/amp/plugins/sidecanvas` |
+| every thread on one project, for everyone | copy the folder into that project's `.amp/plugins/sidecanvas/` and commit it |
 | threads on this repository | nothing: `.amp/plugins/` already points at it |
 
 The Portal tab opens with a thread's first prompt, and a `Canvas` button above the composer opens it on any screen. It shows what the pane shows, without the pull request bar.
 
-**Named tool calls need a token.** Amp keeps a linked Claude subscription out of orbs, so the namer cannot use it. Run `claude setup-token` on your machine and save the result as a secret named `CC_OAUTH_TOKEN` for your orbs. The plugin then installs the `claude` command in the orb if it is missing and names rows with it, as fast as on a laptop. Everything that runs in the orb can read that secret. Without it the canvas shows drawings and turns only.
+**Named tool calls need a token.** Amp keeps a linked Claude subscription out of orbs, so the namer cannot use it. Run `claude setup-token` on your machine and save the result as a personal secret named `CC_OAUTH_TOKEN` (Personal Settings, Secrets & Env Vars), so every orb of yours gets it. The plugin then installs the `claude` command in the orb if it is missing and names rows with it, as fast as on a laptop. Everything that runs in the orb can read that secret. Without it the canvas shows drawings and turns only.
 
 ## Use
 
