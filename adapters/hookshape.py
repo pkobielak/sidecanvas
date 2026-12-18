@@ -10,7 +10,7 @@ The events, as an adapter's hooks.json names them:
   tool-start, tool-end, tool-fail
   stop            the turn ended with an answer; may send the model back
   stop-fail       the turn ended on an API error
-  idle            the turn ended with no answer: the agent sits idle, or the session is gone
+  idle            the turn ended with no answer: the human interrupted it, the agent sits idle, or the session is gone
 """
 import json, os, re, sys, time
 

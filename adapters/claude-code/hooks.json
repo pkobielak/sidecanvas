@@ -89,6 +89,18 @@
         ]
       }
     ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/claude-code/adapter.py\" idle",
+            "timeout": 20,
+            "async": true
+          }
+        ]
+      }
+    ],
     "StopFailure": [
       {
         "hooks": [

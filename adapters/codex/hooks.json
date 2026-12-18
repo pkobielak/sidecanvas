@@ -56,18 +56,6 @@
         ]
       }
     ],
-    "PostToolUseFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/codex/adapter.py\" tool-fail",
-            "timeout": 20,
-            "async": true
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [
@@ -79,26 +67,13 @@
         ]
       }
     ],
-    "StopFailure": [
+    "Interrupt": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/codex/adapter.py\" stop-fail",
-            "timeout": 20,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "Notification": [
-      {
-        "matcher": "idle_prompt",
         "hooks": [
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/adapters/codex/adapter.py\" idle",
-            "timeout": 20,
+            "timeout": 3,
             "async": true
           }
         ]

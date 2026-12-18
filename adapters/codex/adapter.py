@@ -9,7 +9,8 @@ Codex's hook JSON has Claude Code's shape. What is Codex's own:
 - It runs hooks and tools from a background daemon, whose herdr variables are missing or name the pane the daemon
   happened to start in. So a session finds its pane by asking herdr which Codex pane in its folder shows the prompt
   just sent, and the pane can only open with the session's first prompt.
-- It has no event for a failed command; its session file records how each command ended.
+- It has no event for a failed command; its session file records how each command ended. Nor has it one for a turn
+  that ends on an API error (its event for a failed model request also fires for each retry), or for an idle agent.
 - It refuses slash commands it does not know, so the plain message "canvas on" or "canvas off" switches the canvas.
 - It has no shell draw command: a shell command runs in the daemon and could not tell its session.
 """
@@ -122,6 +123,8 @@ def selftest():
         finally:
             H.pane = real_pane
         assert [m["ok"] for m in said] == [False, True]  # a command that exited with an error is a failed call
+    events = set(json.load(open(os.path.join(os.path.dirname(ME), "hooks.json")))["hooks"])  # Codex ignores an event it does not know, without a word
+    assert events == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "Interrupt", "SessionEnd"}, events
     assert "shell command" not in rules.instruct(H.extra) and re.match(hookshape.SWITCH, "canvas off") and not re.match(hookshape.SWITCH, "canvas off please")
     print("ok")
 

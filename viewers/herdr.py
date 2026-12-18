@@ -10,7 +10,7 @@ import json, os, shlex, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from core.rules import PRESENT
+from core.rules import canvas_line
 from core.store import PR_URL, append, screen, set_screen
 
 VIEWER = os.path.join(ROOT, "viewers", "terminal.py")
@@ -110,7 +110,7 @@ def switch(pane, arg):
             return "CANVAS: this session is not known to the canvas yet; it opens with the next new session."
         open_pane(pane, canvas, state.get("cwd") or os.getcwd(), state.get("adapter") or "")
         time.sleep(1.5)  # let the pane settle so the width is real
-        return f"CANVAS on, {(screen(canvas) or {}).get('cols') or 84} columns: present on it again. " + PRESENT
+        return canvas_line((screen(canvas) or {}).get("cols"))
     return "CANVAS: nothing changed. Tell the human the command is /sidecanvas:canvas on or off in Claude Code, and the plain message canvas on or canvas off in Codex."
 
 
