@@ -81,6 +81,7 @@ def draw(msg):
     form, title = str(msg.get("form") or "").lower() or None, checks.clean(msg.get("title") or "", 80)
     # a tab or no-break space counts as one column but is not printed: make it the space it was meant to be
     art = [re.sub("[\t\xa0]", " ", line) for line in str(msg.get("art") or "").splitlines()]
+    art = [re.sub("</?(?:on-)?#[0-9a-fA-F]{6}>", lambda tag: tag[0].lower(), line) for line in art]  # the one spelling the viewers know
     if len(art) > checks.ROWS:
         return said(f"NOT drawn: your drawing is {len(art)} rows tall but the canvas shows at most {checks.ROWS}. Make it shorter or split it into two drawings.")
     widest, room = max([checks.wid(re.sub(checks.TAG, "", a)) for a in art] + [0]), scr.get("cols")
@@ -251,6 +252,7 @@ def selftest():
             assert drawn("╭──────╮\n│☁️ AWS│\n╰──────╯").startswith("drawn") and drawn("┌────┐\n│ ok │\n└────┘").startswith("drawn")
             assert drawn("╭─────────╮\n│ Vec<u8> │\n╰─────────╯").startswith("drawn") and drawn("╭───╮\n│a\tb│\n╰───╯").startswith("drawn")
             assert load(cv)[-1]["art"][1] == "│a b│" and load(cv)[-1]["n"] == 1  # a tab is the space it stood for; the turn is counted from the prompts
+            assert drawn("<#FF8800>█</#FF8800><on-#00FF00> </on-#00FF00>" * 50).startswith("drawn") and "<#ff8800>█</#ff8800><on-#00ff00> " in load(cv)[-1]["art"][0]  # a colour may come in capitals
             assert drawn("█" * 101).startswith("NOT drawn: your drawing is 101 columns wide") and drawn("- one\n- two\n- three").startswith("NOT drawn: this is a list")
             assert drawn("█", form="").startswith("NOT drawn: say which form") and drawn("│", as_is=True).startswith("drawn") and drawn("│").startswith("NOT drawn: some rows")
             assert drawn("╭──╮\n│ ab │\n╰──╯", as_is=True).startswith("NOT drawn: some rows")  # a broken box is never meant
