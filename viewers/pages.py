@@ -14,7 +14,7 @@ Keys: arrows and wheel turn the pages, t opens a turn's tool calls, r forms the 
 import functools, math, os, random, re, select, shutil, signal, sys, termios, time, tty
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.checks import wid
+from core.checks import ROWS, wid
 from core.rows import fold
 from core.store import load, set_screen
 from viewers import terminal as T
@@ -124,7 +124,7 @@ def pages_of(turns, cols, rows):
     for turn in turns:
         parts, used = [], rows
         for pic in turn["pictures"]:
-            n = len(pic_rows(pic, 0, cols, False))
+            n = 1 + min(len(pic.get("art") or []), ROWS)  # its title and its rows; painting them all to count took 60 ms in a long session
             for a in range(0, n, rows):
                 b = min(n, a + rows)
                 if used + 1 + b - a > rows:
@@ -611,6 +611,11 @@ def selftest():
     pages = pages_of(turns_of(ops), 60, 20)
     assert [len(p[3]) for p in pages] == [1, 1, 0]  # a page per turn, and the globe while the third has nothing
     assert len(pages_of(turns_of(ops), 60, 5)) == 4  # nine rows do not fit in five: two parts
+    paints, T.art_rows = T.art_rows, None
+    try:
+        assert [p[3][0][1:] for p in pages_of(turns_of(ops), 60, 20)[:2]] == [(0, 4), (0, 9)]  # how high a drawing is takes no painting
+    finally:
+        T.art_rows = paints
     done = pages_of(turns_of(ops + [{"op": "end", "n": 3, "t": 3}]), 60, 20)
     assert busy_turn(pages) and not busy_turn(done)  # an open turn is fast, an ended one slow
     ball, st, now = globe(1, 60, 20), Stage(), 100.0

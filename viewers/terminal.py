@@ -190,45 +190,50 @@ def picture_rows(pic, frame, cols, moving):
     return [head] + (art_rows(pic["art"], frame, moving, age) if isinstance(pic.get("art"), list) else [])
 
 
+def turn_rows(turn, is_last, frame, now, cols):
+    title = clean(turn["title"], 60) if turn["title"] else "…"
+    head = f"━━ turn {turn['n']} · "
+    lines = [c(103, head) + c(189, title, bold=True) + " " + c(103, "━" * max(0, cols - len(head) - wid(title) - 2))]
+    edges = [call for call in turn["calls"] if call["draw"]]
+    states = [state_of(call, turn, is_last) for call in edges]
+    widest = max([wid(clean(call["draw"].get("to", "?"), 28)) for call in edges] + [0])
+    arrow = max(3, min(8, cols - widest - 40))  # short on purpose: the room goes to the explanation line
+    for k, call in enumerate(edges):
+        lines += edge_rows(call, states[k], k, len(edges), frame, now, arrow, cols)
+    if turn["chain"]:
+        lines += [""] + chain_rows(turn["chain"], frame, cols)
+    for pic in turn["pictures"]:
+        lines += [""] + picture_rows(pic, frame, cols, is_last)
+    if turn["end"]:
+        failed = states.count("fail")
+        took = f" · {turn['end'] - turn['t']:.0f}s" if turn["t"] else ""
+        stats = f"   ╰─ {len(edges)} calls{took}" + (f" · {failed} failed" if failed else "") + " · "
+        if turn["summary"]:
+            said = c(250, clean(turn["summary"], max(8, cols - len(stats) - 1)))
+        elif is_last and now - turn["end"] < 30:
+            said = c(221, f"{SPIN[frame // 2 % 4]} drawing the answer…")
+        else:
+            said = c(250, "turn done")
+        lines.append(c(240, stats) + said)
+    return lines + [""]
+
+
 def draw(turns, lat, model, miss, prs, frame, scroll=0):
     cols, rows = shutil.get_terminal_size((90, 40))
     # tell the core our real width: 3 columns are our indent, 1 is kept free
     draw.screen and draw.seen != cols and set_screen(draw.screen, True, max(30, cols - 4), os.getpid())
     draw.seen = cols
-    now, lines, pending = time.time(), [], 0
-    for idx, turn in enumerate(turns):
-        is_last = idx == len(turns) - 1
-        title = clean(turn["title"], 60) if turn["title"] else "…"
-        head = f"━━ turn {turn['n']} · "
-        lines.append(c(103, head) + c(189, title, bold=True) + " " + c(103, "━" * max(0, cols - len(head) - wid(title) - 2)))
-        edges = [call for call in turn["calls"] if call["draw"]]
-        pending += sum(call["draw"] is None for call in turn["calls"]) if is_last else 0
-        states = [state_of(call, turn, is_last) for call in edges]
-        widest = max([wid(clean(call["draw"].get("to", "?"), 28)) for call in edges] + [0])
-        arrow = max(3, min(8, cols - widest - 40))  # short on purpose: the room goes to the explanation line
-        for k, call in enumerate(edges):
-            lines += edge_rows(call, states[k], k, len(edges), frame, now, arrow, cols)
-        if turn["chain"]:
-            lines += [""] + chain_rows(turn["chain"], frame, cols)
-        for pic in turn["pictures"]:
-            lines += [""] + picture_rows(pic, frame, cols, is_last)
-        if turn["end"]:
-            failed = states.count("fail")
-            took = f" · {turn['end'] - turn['t']:.0f}s" if turn["t"] else ""
-            stats = f"   ╰─ {len(edges)} calls{took}" + (f" · {failed} failed" if failed else "") + " · "
-            if turn["summary"]:
-                said = c(250, clean(turn["summary"], max(8, cols - len(stats) - 1)))
-            elif is_last and now - turn["end"] < 30:
-                said = c(221, f"{SPIN[frame // 2 % 4]} drawing the answer…")
-            else:
-                said = c(250, "turn done")
-            lines.append(c(240, stats) + said)
-        lines.append("")
+    bar = pr_rows(prs, cols)
+    room = max(3, rows - 2 - len(bar))
+    lines, now = [], time.time()
+    for turn in reversed(turns):  # from the newest turn up, as far as the pane shows: a long session has hundreds
+        if len(lines) >= room + scroll:
+            break
+        lines = turn_rows(turn, turn is turns[-1], frame, now, cols) + lines
+    pending = sum(call["draw"] is None for call in turns[-1]["calls"]) if turns else 0
     if not turns:
         lines.append(c(240, "  waiting for the first prompt…"))
     speed = f"last {lat[-1]:.1f}s · avg {sum(lat) / len(lat):.1f}s · max {max(lat):.1f}s" if lat else "no drawings yet"
-    bar = pr_rows(prs, cols)
-    room = max(3, rows - 2 - len(bar))
     top = max(0, len(lines) - room)
     scroll = max(0, min(scroll, top))
     where = c(221, f" · ↑ {scroll} lines up (G = newest) · m: pages") if scroll else c(240, " · m: pages · scroll: wheel, ↑↓, PgUp/PgDn")
@@ -421,6 +426,23 @@ def selftest():
     with contextlib.redirect_stdout(io.StringIO()):  # an entry from a model that went wrong must not stop the viewer
         draw(*fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 1}, {"op": "draw", "id": 1, "to": "x", "color": ["blue"]},
                     {"op": "call", "id": 2, "t": 1}, {"op": "chain", "id": 2, "nodes": None}]), 0)
+    # a long session: only the turns that show are painted, and what shows is the same as with all of them
+    me, high = sys.modules[__name__], 13  # rows a turn takes here
+    long, painted, real = fold([o for n in range(1, 201) for o in ({"op": "turn", "n": n, "t": 0}, {"op": "picture", "n": n, "num": n, "title": f"pic{n}", "art": ["x"] * 9})])[0], [], picture_rows
+    me.picture_rows = lambda pic, *a: painted.append(pic["num"]) or real(pic, *a)
+
+    def shows(scroll):
+        painted.clear()
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            at = draw(long, [], "m", 0, [], 0, scroll)
+        return at, [int(n) for n in re.findall(r"pic(\d+)", said.getvalue())]
+    try:
+        room = shutil.get_terminal_size((90, 40)).lines - 2
+        assert shows(0)[1][-1] == 200 and len(painted) <= room // high + 2, len(painted)
+        assert shows(high * 50)[1][-1] == 150 and len(painted) < 70
+        assert shows(10 ** 6)[1][0] == 1 and shows(10 ** 6)[0] == 200 * high - room  # g: the oldest line on top
+    finally:
+        me.picture_rows = real
     late = fold([{"op": "picture", "n": 1, "num": 1, "art": []}, {"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 5}, {"op": "done", "id": 1, "t": 4, "ok": True}])[0][0]
     assert len(late["pictures"]) == 1 and late["calls"][0]["end"] == 5  # a drawing waits for its turn; a result recorded first does not end before its call
     print("ok")
