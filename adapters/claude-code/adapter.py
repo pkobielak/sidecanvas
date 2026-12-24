@@ -49,8 +49,6 @@ H = ClaudeCode()
 
 
 def shell_draw(args, art=None, core=protocol.handle):
-    if "--forms" in args:
-        return rules.FORMS
     args, opt = list(args), {}
     for flag in ("--redraw", "--form"):  # wherever they stand: a flag after the title must not become the title
         if flag in args[:-1]:
@@ -116,7 +114,7 @@ def selftest():
         assert shell_draw(["--form", "bars", "Again", "--redraw", "1"], "█", core) == "drawn" and said.pop()[1] == {
             "form": "bars", "title": "Again", "as_is": False, "art": "█", "redraw": 1, "session": "s", "dir": "/d", "adapter": "claude-code"}
         herdr.canvas_of = lambda pane: None
-        assert shell_draw(["--form", "bars", "t"], "█", core) == OFF and shell_draw(["--forms"]) == rules.FORMS
+        assert shell_draw(["--form", "bars", "t"], "█", core) == OFF
     finally:
         herdr.canvas_of = real
     assert ME in rules.instruct(H.extra) and "tool search" in rules.instruct(H.extra)

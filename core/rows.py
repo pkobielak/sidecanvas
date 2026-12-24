@@ -285,8 +285,6 @@ def fold(ops):
                     pics[:] = [pic for pic in pics if o.get("num") is None or pic.get("num") != o["num"]]
                 for pics in [turn["pictures"] for turn in turns if turn["n"] == o["n"]] or [waiting.setdefault(o["n"], [])]:
                     pics.append(o)  # drawn before the renderer recorded its turn: it waits for that turn
-                if o.get("id") in calls and calls[o["id"]]["draw"] is None:
-                    calls[o["id"]]["draw"] = False  # this call is shown as a picture, not as an arrow
             elif op in ("title", "summary", "end"):
                 for turn in turns:
                     if turn["n"] == o["n"]:
@@ -376,7 +374,6 @@ def selftest():
             assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "end", "n": 1, "t": 3}], got
         finally:
             Worker.start, Worker.ask = real
-    assert namer_of(None) is None and namer_of("no-such-adapter") is None
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
     lost = type("Namer", (), {"command": staticmethod(lambda prompt: [os.path.join(ROOT, "no-such-command")])})
     assert Worker(lost).ask("x") == ""  # a namer that cannot start names nothing; turns and drawings still show

@@ -140,13 +140,6 @@ def chain_rows(chain, frame, cols):
     return rows + ["   " + top, "   " + mid, "   " + bot] if nodes else []
 
 
-def node(text):
-    name, _, color = str(text).rpartition(" #")
-    if not name or color not in COLORS:
-        name, color = str(text), "white"
-    return clean(name, 26), COLORS[color]
-
-
 HEAVY = set("━┃┏┓┗┛┣┫┳┻╋▶◀▼▲")
 
 
@@ -191,33 +184,10 @@ def art_rows(lines, frame, moving, age=99):
 
 def picture_rows(pic, frame, cols, moving):
     age = time.time() - pic["t"] if isinstance(pic.get("t"), (int, float)) else 99
-    by = c(240, "  " + clean(pic["form"], 20)) if isinstance(pic.get("form"), str) else c(240, f"  drawn by {clean(pic['model'], 20)}" + (f" in {clean(pic['took'], 5)}s" if pic.get("took") else "")) if pic.get("model") else ""
+    by = c(240, "  " + clean(pic["form"], 20)) if isinstance(pic.get("form"), str) else ""
     num = f"{pic['num']} · " if isinstance(pic.get("num"), int) else ""
-    out = ["   " + c(255, "◆ " + num + clean(pic.get("title") or "picture", 60), bold=True) + by]
-    if isinstance(pic.get("art"), list):
-        return out + art_rows(pic["art"], frame, moving, age)
-    for path in [f for f in pic.get("flows") or [] if isinstance(f, list)][:6]:
-        items = [x for x in path if isinstance(x, str)][:11]
-        top, mid, bot, used, lead = "", "", "", 3, ("   ", "   ")
-        for k in range(0, len(items), 2):
-            name, col = node(items[k])
-            label = clean(items[k + 1], 28) if k + 2 < len(items) else None  # an arrow needs a node after it
-            w, n = wid(name) + 2, max(wid(label) + 2, 5) if label is not None else 0
-            if top and used + w + 2 + n > cols:  # no room: continue on another row of boxes
-                out += [lead[0] + top, lead[1] + mid, lead[0] + bot]
-                top, mid, bot, used, lead = "", "", "", 6, ("      ", c(245, "   ↳  "))
-            top += c(col, "╭" + "─" * w + "╮")
-            mid += c(col, "│ ") + c(255, name, bold=True) + c(col, " │")
-            bot += c(col, "╰" + "─" * w + "╯")
-            if label is not None:
-                pad = n - wid(label)
-                top += c(250, " " * (pad // 2) + label + " " * (pad - pad // 2))
-                mid += (flow(n - 1, frame, col) if moving else c(245, "━" * (n - 1))) + c(col, "▶")
-                bot += " " * n
-            used += w + 2 + n
-        if top:
-            out += [lead[0] + top, lead[1] + mid, lead[0] + bot]
-    return out
+    head = "   " + c(255, "◆ " + num + clean(pic.get("title") or "picture", 60), bold=True) + by
+    return [head] + (art_rows(pic["art"], frame, moving, age) if isinstance(pic.get("art"), list) else [])
 
 
 def draw(turns, lat, model, miss, prs, frame, scroll=0):
@@ -406,11 +376,9 @@ def selftest():
     assert state_of(failed, turns[0], False) == "fail" and state_of(cut_off, turns[0], False) == "gone"
     assert state_of(turns[1]["calls"][0], turns[1], True) == "active" and turns[1]["chain"]["at"] == 1
     assert "\x1b" not in clean(failed["draw"]["label"], 60)
-    assert node("📄 events file #blue") == ("📄 events file", 75) and node("plain") == ("plain", 255)
-    pic = {"op": "picture", "n": 2, "id": 3, "title": "t", "flows": [["a #blue", "sends", "b", "dangling label"], "junk", ["x"]]}
-    assert fold(ops + [pic])[0][1]["pictures"] == [pic] and len(picture_rows(pic, 0, 80, True)) == 1 + 3 + 3
+    pic = {"op": "picture", "n": 2, "id": 3, "title": "t", "art": ["x"]}
+    assert fold(ops + [pic])[0][1]["pictures"] == [pic]
     assert len(picture_rows({"art": ["<blue>╭─╮</blue>━▶ \x1b[2J", 5, "x"]}, 0, 80, True)) == 3 and "\x1b[2J" not in art_rows(["a\x1b[2J"], 0, False)[0]
-    assert len(picture_rows({"flows": [["aaaaaaaaaa", "l", "bbbbbbbbbb", "l", "cccccccccc"]]}, 0, 30, False)) == 1 + 3 * 3  # wraps
     assert len(chain_rows(turns[1]["chain"], 0, 80)) == 3 and "Claude" not in "".join(edge_rows(failed, "fail", 0, 1, 0, 9, 10, 80))
     grown = lambda age: re.sub(r"\x1b\[[0-9;]*m", "", art_rows(["<blue><grow>████</grow></blue>|"], 0, False, age)[0])
     assert grown(0) == "       |" and grown(0.6) == "   ██  |" and grown(5) == "   ████|"
