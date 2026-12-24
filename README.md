@@ -134,7 +134,7 @@ By hand, inside the session's herdr pane:
 - **Asks GitHub.** With `gh` installed, the pane checks once a minute the status of pull requests opened in the session. Not in Amp.
 - **Serves the page in Amp.** The plugin runs a small web server in the thread's orb and shares it through Amp's portal, which only people who can open the thread can reach.
 - **Approves its own draw tool.** A hook approves the plugin's `draw` tool, which only writes to the session's canvas file, so you are not asked on every drawing.
-- **Adds context.** The drawing rules are added to each session once (roughly 1,700 tokens), plus one short line per prompt.
+- **Adds context.** The drawing rules are added to each session once (about 3,100 tokens), plus about 290 tokens with every prompt.
 
 Nothing else leaves your machine.
 
