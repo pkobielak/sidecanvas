@@ -117,7 +117,7 @@ Python standard library only; the Amp adapter is TypeScript, as Amp requires.
 
 An adapter and the core exchange six messages (`rules`, `screen`, `prompt`, `draw`, `tool`, `turn-end`) and nothing else. The contract is written at the top of [`core/protocol.py`](core/protocol.py). To add a harness, add a folder to `adapters/`.
 
-Run `tests/run` after a change. It runs every part's self-check and replays one scripted session (`tests/session.json`) through each adapter, which must translate it into the same messages.
+Run `tests/run` after a change. It runs every part's self-check and replays one scripted session (`tests/session.json`) through each adapter, which must translate it into the same messages. A push to `main` is a release, so let git run it before every push: `git config core.hooksPath .githooks`, once per clone.
 
 By hand, inside the session's herdr pane:
 

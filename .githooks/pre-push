@@ -1,0 +1,3 @@
+#!/bin/sh
+# A push to main is a release: only with passing self-checks. Switched on once per clone: git config core.hooksPath .githooks
+exec tests/run
