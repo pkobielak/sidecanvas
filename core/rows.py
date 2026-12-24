@@ -82,7 +82,10 @@ class Worker:
     def ask(self, text):
         # shortcut: the worker remembers the session so far; restart it before its context grows large
         if not self.p or self.p.poll() is not None or self.sent >= 150:
-            self.start()
+            try:
+                self.start()
+            except OSError:  # its command is not on this PATH
+                return ""
         self.sent += 1
         watchdog = threading.Timer(self.patience, self.p.kill)
         watchdog.start()
@@ -362,6 +365,8 @@ def selftest():
             Worker.start, Worker.ask = real
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
     assert namer_of(None) is None and namer_of("no-such-adapter") is None
+    lost = type("Namer", (), {"command": staticmethod(lambda prompt: [os.path.join(ROOT, "no-such-command")])})
+    assert Worker(lost).ask("x") == ""  # a namer that cannot start names nothing; turns and drawings still show
     # feed, as the Amp adapter runs it; here without a namer, so with turns and no rows
     with tempfile.TemporaryDirectory() as d:
         cv = os.path.join(d, "s.canvas")
