@@ -351,6 +351,11 @@ def live(canvas, adapter=None, paint=paint_loop):
         set_screen(canvas, False)
 
 
+def view(canvas, paint=paint_loop):
+    threading.Thread(target=pr_loop, args=(canvas,), daemon=True).start()
+    paint(canvas)
+
+
 # ---------- dev tools ----------
 
 def replay(src, adapter):
@@ -439,6 +444,13 @@ def selftest():
         assert asked == ["1", "2", "3", "4", "2", "3", "4"] and rounds == [60, 60], (asked, rounds)
     finally:
         subprocess.run, time.sleep, me.load = kept
+    me, seen, loop = sys.modules[__name__], [], pr_loop
+    me.pr_loop = seen.append
+    try:
+        view("old.canvas", lambda canvas: time.sleep(0.05))
+        assert seen == ["old.canvas"]  # an old session's pull requests are asked for too
+    finally:
+        me.pr_loop = loop
     long = "https://github.com/some-owner/a-long-repository-name/pull/1234"
     PR_INFO[long] = {"number": 1234, "title": "A much longer pull request title that will not fit in forty columns", "state": "MERGED"}
     plain = [re.sub(r"\x1b\[[0-9;]*m", "", r) for r in pr_rows(["https://github.com/a/b/pull/7", long], 140)[1:]]
@@ -478,7 +490,7 @@ if __name__ == "__main__":
     if cmd == "live" and args:
         live(*args[:2])
     elif cmd == "view" and args:
-        paint_loop(args[0])
+        view(args[0])
     elif cmd == "replay" and len(args) > 1:
         replay(args[0], args[1])
     elif cmd == "selftest":

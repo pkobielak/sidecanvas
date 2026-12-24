@@ -718,7 +718,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["live"] and len(sys.argv) > 2:
         T.live(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, paint_loop)
     elif sys.argv[1:2] == ["view"] and len(sys.argv) > 2:
-        paint_loop(sys.argv[2])
+        T.view(sys.argv[2], paint_loop)
     elif sys.argv[1:] == ["selftest"]:
         selftest()
     else:
