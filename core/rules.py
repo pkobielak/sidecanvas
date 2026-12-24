@@ -93,7 +93,7 @@ DRAW_TOOL = {
         "title": {"type": "string", "description": "At most 6 words."},
         "art": {"type": "string", "description": "The drawing as text art, one row per line, within the canvas width."},
         "redraw": {"type": "integer", "description": "Number of an earlier drawing to replace with this one; it keeps its number and moves to the bottom."},
-        "as_is": {"type": "boolean", "description": "Skip the alignment check for an intended free-standing line."}}},
+        "as_is": {"type": "boolean", "description": "Allow a line that stands free on purpose. A box whose sides miss its corners is still refused."}}},
 }
 
 

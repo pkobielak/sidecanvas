@@ -90,9 +90,11 @@ def draw(msg):
         return said("NOT drawn: say which form fits this content (the tool's form field). Choose by what the content is about:\n\n" + rules.FORMS)
     if checks.only_list(art):  # as_is does not get past this one
         return said("NOT drawn: this is a list of text lines, not a picture. Ask what the content is about and draw that form (they are listed in the CANVAS rules): parts and their states as a flow, timeline or map with the state marked on each part; amounts as bars. Place things by how they relate.")
-    loose = [] if msg.get("as_is") else checks.loose_ends(art)
+    loose = checks.loose_ends(art)
+    if msg.get("as_is"):  # for a line that stands free on purpose, not for a box whose side misses its corner
+        loose = [end for end in loose if "should meet" in end]
     if loose:
-        return said("NOT drawn: some rows look miscounted, so lines do not meet.\n- " + "\n- ".join(loose[:4]) + "\nFix the spacing in those rows and draw again. If a free-standing line is intended, draw again with as_is set.")
+        return said("NOT drawn: some rows look miscounted, so lines do not meet.\n- " + "\n- ".join(loose[:4]) + "\nFix the spacing in those rows and draw again." + ("" if msg.get("as_is") else " If a free-standing line is intended, draw again with as_is set."))
     ops = store.load(canvas)
     # the terminal viewer numbers turns by counting prompts; count them here too, it may not have recorded this turn yet
     turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [sum(e.get("kind") == "prompt" and "t" in e for e in store.load(canvas + "-events"))])
@@ -250,6 +252,7 @@ def selftest():
             assert load(cv)[-1]["art"][1] == "│a b│" and load(cv)[-1]["n"] == 1  # a tab is the space it stood for; the turn is counted from the prompts
             assert drawn("█" * 101).startswith("NOT drawn: your drawing is 101 columns wide") and drawn("- one\n- two\n- three").startswith("NOT drawn: this is a list")
             assert drawn("█", form="").startswith("NOT drawn: say which form") and drawn("│", as_is=True).startswith("drawn") and drawn("│").startswith("NOT drawn: some rows")
+            assert drawn("╭──╮\n│ ab │\n╰──╯", as_is=True).startswith("NOT drawn: some rows")  # a broken box is never meant
             assert drawn("█", title="Again", redraw=1).startswith("redrawn: drawing 1") and drawn("█", redraw=99).startswith("NOT drawn: there is no drawing 99")
             assert load(cv)[-1]["title"] == "Again" and load(cv)[-1]["form"] == "flow" and handle("turn-end", {**s, "text": long}) == {}  # an answer with a drawing passes
             drawn("<working>… a</working> ━▶ b", title="Build")
