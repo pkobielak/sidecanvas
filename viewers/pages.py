@@ -16,7 +16,7 @@ import functools, math, os, random, re, select, shutil, signal, sys, termios, ti
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.checks import ROWS, wid
 from core.rows import fold
-from core.store import load, set_screen
+from core.store import append, load, set_screen
 from viewers import terminal as T
 from viewers.herdr import on_screen
 
@@ -705,6 +705,10 @@ def selftest():
         try:
             until("Doing thing 9"), until("moon rises")  # the running turn: its caption, and its system beside the lantern
             until("calls 1-5 of 5", b"t"), until("Doing thing 1", b"\x1b[D"), until("│ box │", b"t"), until("m: pages", b"m"), until("t calls", b"m")
+            until("│ box │", b"g"), until("Doing thing 9", b"G")
+            tall = lambda n: append(os.path.join(d, "s.canvas"), {**pic(n, [f"drawing-{n}"] * 25), "n": 2, "t": time.time()})
+            tall(11), until("drawing-11"), tall(12), until("drawing-12")  # each has a page to itself, and the newest is followed
+            until("drawing-11", b"\x1b[D"), tall(13), until("drawing-13")  # also from an older page of the running turn
         finally:
             os.kill(pid, signal.SIGKILL), os.waitpid(pid, 0), os.close(fd)  # not SIGTERM: it would wait for its last output to be read
     print("ok")
