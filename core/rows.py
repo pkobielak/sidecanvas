@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 from core.checks import wid
 from core.store import PR_URL, append, clip, load, screen
 
+BATCH = 20  # events the namer gets in one request: 40 took it up to 22 s, and after 30 s it is given up
 MODEL = "no namer"  # the namer's model once one is known
 
 PROMPT = """You draw a live picture of a conversation between a human and a coding agent, for the human watching a side panel. The panel exists so the human understands what is happening and what was said by looking, without reading the text.
@@ -153,7 +154,7 @@ def render_loop(canvas, events, worker=None):
     finished = {o.get("id") for o in done_ops if o.get("op") == "done"}
     calls = {o["tid"]: o["id"] for o in done_ops if o.get("op") == "call" and o.get("tid") and o.get("id") not in finished}  # still running when it stopped
     names = {o["id"]: o.get("tool") for o in done_ops if o.get("op") == "call"}
-    turn_of, early, buf = {}, {}, b""
+    turn_of, early, buf, asks = {}, {}, b"", []
     systems = {o["id"]: o.get("to") for o in done_ops if o.get("op") == "draw"}  # the name beside a note takes room from it
     worker and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
     open(events, "ab").close()
@@ -161,13 +162,13 @@ def render_loop(canvas, events, worker=None):
         f.seek(pos)
         while True:
             chunk = f.read()
-            if not chunk:
+            if not chunk and not asks:
                 time.sleep(0.05)
                 continue
             buf += chunk
             *lines, buf = buf.split(b"\n")
             pos += sum(len(line) + 1 for line in lines)
-            facts, asks = [], []
+            facts = []
             while lines:
                 line = lines.pop(0)
                 try:
@@ -215,6 +216,7 @@ def render_loop(canvas, events, worker=None):
             facts = [fact for fact in facts if fact not in redo]
             if facts:
                 append(canvas, *facts)  # timing facts go in at once; everything you read comes from the agent below
+            asks, later = asks[:BATCH], asks[BATCH:]  # a backlog goes to the namer in parts it can answer in time
             drawn, t0, reply, answers = [], time.time(), "", []
             if asks:
                 reply = worker.ask("\n".join(json.dumps(a, ensure_ascii=False) for a in asks)) if worker else ""
@@ -246,7 +248,8 @@ def render_loop(canvas, events, worker=None):
                 missed = {a["i"] for a in asks if "result" not in a} - {a.get("i") for a in answers if not a.keys() <= {"i", "note"}}
                 if missed:  # keep the evidence: this is what model evaluation looks at
                     mark.update(miss=len(missed), raw=clip(reply, 400))
-            append(canvas, *drawn, mark)
+            append(canvas, *drawn, *([] if later else [mark]))  # the mark says that everything up to it is named
+            asks = later
 
 
 def fold(ops):
@@ -363,6 +366,11 @@ def selftest():
             both = lambda text: "\n".join(json.dumps({"i": o["i"], "short": o["too_long"][:5].strip()}) for o in objects(text)) if "too_long" in text else '{"i":2,"to":"x","label":"%s"} {"i":2,"note":"%s"}' % ("label " * 30, "note " * 30)
             got = rendered("n.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {**post, "t": 3, "id": "a"}], both, "note")
             assert [o.get("label", o.get("text")) for o in got if o["op"] in ("draw", "note")] == ["label", "note"], got
+            # after a long time without a viewer the namer gets the backlog in parts it can answer in time; what happened is written at once
+            sizes = []
+            name_all = lambda text: sizes.append(len(objects(text))) or "\n".join(json.dumps({"i": o["i"], "to": "x", "label": "y"}) for o in objects(text) if "tool" in o)
+            got = rendered("o.canvas", [], [ask] + [{**pre, "t": 2, "id": str(k)} for k in range(100)], name_all, "pos")
+            assert max(sizes) <= BATCH and sum(o["op"] == "draw" for o in got) == 100 and [o["op"] for o in got[:101]] == ["turn"] + ["call"] * 100, sizes
             # the model's last message ends the turn and is summed up; without a namer there are turns and no rows
             got = rendered("c.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {"t": 3, "kind": "turn-end", "aborted": False, "text": "done"}], "", "end", namer=None)
             assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "end", "n": 1, "t": 3}], got
