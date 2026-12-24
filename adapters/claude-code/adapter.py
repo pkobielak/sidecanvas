@@ -10,7 +10,7 @@
 Claude Code runs hooks, the draw server and shell commands inside the agent's own herdr pane, so herdr's variables
 name the pane, and the pane names the session.
 """
-import os, sys
+import os, re, sys
 
 ME = os.path.abspath(__file__)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(ME))))
@@ -30,8 +30,19 @@ class ClaudeCode(hookshape.Harness):
                     f"python3 \"{ME}\" draw [--redraw <number>] --form <form> \"<title>\" <<'ART'\n<your drawing>\nART\n",
     }
 
+    def pane(self, ev):
+        pane = herdr.own_pane()
+        if pane and os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+            # a headless run (claude -p), maybe started by the agent of this pane: then the canvas stays that agent's
+            state = herdr.read_state(pane)
+            mine = hookshape.session(self, ev)["session"] if ev.get("transcript_path") else os.environ.get("CLAUDE_CODE_SESSION_ID")
+            canvas = state.get("canvas")
+            if canvas and os.path.basename(canvas) != f"{mine}.canvas" and (state.get("off") or herdr.up(canvas)):
+                return None
+        return pane
+
     def session_of(self, meta):
-        return hookshape.session_at(self, herdr.canvas_of(herdr.own_pane()))
+        return hookshape.session_at(self, herdr.canvas_of(self.pane(meta)))
 
 
 H = ClaudeCode()
@@ -83,6 +94,22 @@ def selftest():
     run("ask", {"tool_name": "Bash", "tool_use_id": "t2"})
     assert said.pop() == ("tool", {"session": "s", "dir": "/d", "adapter": "claude-code", "id": "t2", "name": "Bash", "phase": "ask"})  # a call waits for approval
     assert run("prompt", {"prompt": "x", "agent_id": "a1"}) is None and said == []  # a subagent's events are not the session's
+    heard = lambda said: bool(re.match(hookshape.SWITCH, said, re.I))
+    assert heard("/sidecanvas:canvas off") and heard("/canvas") and not any(map(heard, ("/canvas-design make a poster", "/canvas/foo.py is broken", "/canvas:new x")))
+    # claude -p started by the agent of a pane leaves that pane's canvas alone; started by hand it gets one, and so does a new session
+    env, reals = dict(os.environ), (herdr.read_state, herdr.up)
+    try:
+        for entry, state, up, mine in (("sdk-cli", {"canvas": "/d/other.canvas"}, True, False), ("sdk-cli", {"canvas": "/d/other.canvas", "off": True}, False, False),
+                                       ("sdk-cli", {"canvas": "/d/other.canvas"}, False, True), ("sdk-cli", {"canvas": "/d/s.canvas"}, True, True), ("sdk-cli", {}, False, True),
+                                       ("cli", {"canvas": "/d/other.canvas"}, True, True)):
+            os.environ.update(HERDR_ENV="1", HERDR_PANE_ID="w1:p1", CLAUDE_CODE_ENTRYPOINT=entry)
+            herdr.read_state, herdr.up = lambda pane: state, lambda canvas: up
+            os.environ["CLAUDE_CODE_SESSION_ID"] = "s"
+            assert H.pane({"transcript_path": "/d/s.jsonl"}) == ("w1:p1" if mine else None), (entry, state, up)
+            assert bool(H.session_of({})) == bool(mine and state), (entry, state, up)  # nor does its draw tool draw there
+    finally:
+        herdr.read_state, herdr.up = reals
+        os.environ.clear(), os.environ.update(env)
     real, herdr.canvas_of = herdr.canvas_of, lambda pane: "/d/s.canvas"
     try:
         assert shell_draw(["Release plan", "--form", "bars", "--as-is"], "█", core) == "drawn" and said.pop()[1]["title"] == "Release plan"

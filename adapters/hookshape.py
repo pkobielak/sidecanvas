@@ -20,7 +20,7 @@ sys.path.insert(0, ROOT)
 from core import protocol, store
 from viewers import herdr
 
-SWITCH = r"\s*(?:/(?:sidecanvas:)?canvas\b\s*(\w*)|canvas\s+(on|off)\s*$)"  # the slash command, or the plain message where a harness refuses unknown slash commands
+SWITCH = r"\s*(?:/(?:sidecanvas:)?canvas(?!\S)\s*(\w*)|canvas\s+(on|off)\s*$)"  # the slash command, or the plain message where a harness refuses unknown slash commands
 LONG = ("ExitPlanMode", "AskUserQuestion")  # their input is content to draw
 
 
