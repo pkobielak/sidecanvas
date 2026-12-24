@@ -21,7 +21,7 @@ sidecanvas opens a pane next to each Claude Code or Codex session in [herdr](htt
 - **Drawn answers.** Amounts, timelines, comparisons, architectures and plans go on the canvas as coloured, animated text art. The chat points at each drawing by number and does not repeat it.
 - **Live builds.** For longer work Claude draws the parts first, then redraws them as each one goes from waiting to in progress to built.
 - **One page per turn.** Each turn's drawings get the whole pane, and you page back through the session. A drawing that is redrawn in a later turn is copied to that turn's page, so earlier pages stay as they were (not in Amp).
-- **A lantern while it works.** Until there is a drawing, a turning lantern of particles holds the page, with the tool calls hanging from it. It turns red when a call fails and amber while one waits for you, and its particles become the drawing (not in Amp).
+- **A lantern while it works.** Until there is a drawing, a turning lantern of particles holds the page. Each system a tool call reaches is a moon around it, work streams there and back, and the call's own words are the caption. It turns red when a call fails and amber while one waits for you, and its particles become the drawing (not in Amp).
 - **Named tool calls.** Each tool call shows as one short line: what it does and how it ended.
 - **Pull requests in view.** A pull request opened in the session is pinned to a bar with its status and checks (not in Amp).
 

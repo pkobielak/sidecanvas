@@ -5,8 +5,9 @@
   pages.py view <canvas_file>               viewer only (look at an old session)
   pages.py selftest
 
-While there is nothing to show, particles form a turning lantern. The turn's tool calls hang from it: red goes through it when
-one fails, amber while one waits for the human. The particles fly into the drawings when they come, and from page to page.
+While there is nothing to show, particles form a turning lantern. The systems its tool calls reach are moons around it, and the
+newest call is its caption. Red goes through it when a call fails, amber while one waits for the human. The particles fly into
+the drawings when they come, and from page to page.
 Keys: arrows and wheel turn the pages, t opens a turn's tool calls, r forms the page again, m goes to the scrolling view
 (viewers/terminal.py, which also paints the drawings and the rows shown here).
 """
@@ -31,41 +32,40 @@ width = functools.lru_cache(4096)(wid)
 COUNT, TAU = 1500, 2 * math.pi
 FULL = 0.21  # radius of the lantern, as a part of the pane's shorter side
 TURN = 0.4 / 1.92  # a turned page takes 0.4 s: its longest flight is 1.92 at pace 1
+FPS = 30  # always, while somebody looks
 SLOW, FAST = 1.3, 2.6  # how fast the lantern moves while the agent is idle, and while it works
-
-
-def turn(a, b, angle):
-    return a * math.cos(angle) - b * math.sin(angle), a * math.sin(angle) + b * math.cos(angle)
 
 
 def breath(p):  # never quite the same twice
     return 1 + 0.035 * math.sin(p * 0.9) + 0.02 * math.sin(p * 0.53 + 1)
 
 
-def lantern(i, n, p):
-    # where particle i of n is at a phase, inside a ball of radius 1, and how much it glows (-1 to 1):
-    # a round globe whose meridians swing like strings, with thoughts running along them, up one and down the next
-    k, t = i % 10, (i // 10 + 0.5) / (n // 10 + 1)
-    lat = math.pi * (t - 0.5)
-    a = TAU * k / 10 + 0.42 * math.sin(2.2 * lat + p * 0.6 + k * 1.9)
-    r = 0.95 * (1 - 0.14 * math.cos(lat) * (1 + math.sin(p * 0.5 + k * 2.4)) / 2)
-    lag = (p * 0.4 + k * 0.618) % 1.7 - (t if k % 2 else 1 - t)
-    return r * math.cos(lat) * math.cos(a), 0.95 * math.sin(lat), r * math.cos(lat) * math.sin(a), 1.2 - 4 * lag if 0 < lag < 0.35 else -0.3
+# A round globe whose ten meridians swing like strings, with thoughts running along them, up one and down the next.
+# What does not change from frame to frame, for each step from pole to pole: where it is, and the parts of its swing.
+STEPS = [(t, math.sin(lat), math.cos(lat), math.sin(2.2 * lat), math.cos(2.2 * lat))
+         for t in ((i + 0.5) / (COUNT // 10 + 1) for i in range(COUNT // 10)) for lat in (math.pi * (t - 0.5),)]
 
 
 def globe(phase, cols, rows, middle=None, mood=None):
     # every particle of the lantern as (x, y, colour) in braille dots, 2 across and 4 down per cell; middle: the row it hangs at
     # mood (colours, in, out): another colour comes in at the south pole, where the calls hang, and leaves over the north pole
-    out, size = [], min(cols * 2, rows * 4) * FULL * breath(phase)
-    middle = rows / 2 if middle is None else middle
-    for i in range(COUNT):
-        x, y, z, glow = lantern(i, COUNT, phase)
-        x, z = turn(x, z, phase * 0.5)
-        y, z = turn(y, z, 0.35)
-        x, y = turn(x, y, 0.2)
-        up = 1 - (i // 10 + 0.5) / (COUNT // 10 + 1) + i % 10 * 0.618 % 1 * 0.12
-        colours = mood[0] if mood and mood[2] <= up < mood[1] else DEPTH
-        out.append((cols + x * size, middle * 4 + y * size, colours[max(0, min(7, int((z + glow + 1) * 4)))]))
+    # It is painted up to 40 times a second, so the inner loop does no more than it has to.
+    out, size, sin, cos = [], min(cols * 2, rows * 4) * FULL * breath(phase), math.sin, math.cos
+    midy = (rows / 2 if middle is None else middle) * 4
+    leans, leanc, tilts, tiltc = sin(0.2), cos(0.2), sin(0.35), cos(0.35)
+    colours, start, end = mood if mood else (DEPTH, 1, 0)
+    for k in range(10):
+        swing, turned = phase * 0.6 + k * 1.9, TAU * k / 10 + phase * 0.5
+        ss, sc, pull = 0.42 * sin(swing), 0.42 * cos(swing), 0.07 * (1 + sin(phase * 0.5 + k * 2.4))
+        lag, late = (phase * 0.4 + k * 0.618) % 1.7, k * 0.618 % 1 * 0.12
+        for t, y, flat, s2, c2 in STEPS:
+            a, r = turned + s2 * sc + c2 * ss, 0.95 * flat * (1 - pull * flat)
+            x, z, y = r * cos(a), r * sin(a), 0.95 * y
+            y, z = y * tiltc - z * tilts, y * tilts + z * tiltc
+            behind = lag - (t if k % 2 else 1 - t)
+            z += 2.2 - 4 * behind if 0 < behind < 0.35 else 0.7
+            out.append((cols + (x * leanc - y * leans) * size, midy + (x * leans + y * leanc) * size,
+                        (colours if end <= 1 - t + late < start else DEPTH)[0 if z < 0 else 7 if z >= 2 else int(z * 4)]))
     return out
 
 
@@ -155,32 +155,109 @@ def grid(page, frame, cols, rows, moving):
     return out
 
 
-CALLS = 6  # how many of a turn's tool calls hang from the lantern
+SAID = 4  # how many tool calls the lantern's captions hold
 
 
-def calls_of(turn, count, frame, now, cols, pole, alarm=False, skip=0, last=True, fade=True):
-    # the newest tool calls of a turn, worded and marked as in the scrolling viewer, on a thread that comes down from the lantern's
-    # pole (a column): {(row, column): cell}, the newest on top. Without a pole it is one call by itself, below a drawing.
-    # skip: how many of the newest to leave out; last: whether it is the last turn
-    calls = [(i, call) for i, call in enumerate(turn["calls"]) if call["draw"]][::-1][skip:skip + count]
-    if not calls:
-        return {}
-    out, arrow = {}, max(3, min(8, cols - max(wid(T.clean(call["draw"].get("to", "?"), 28)) for _, call in calls) - 40))
-    for k, (i, call) in enumerate(calls):
-        state = T.state_of(call, turn, last)
-        lines = T.edge_rows(call, state, *((0, 1) if pole is None else (k + 1, len(calls) + 1)), frame, now, arrow, cols)
-        for y, line in enumerate(lines):
-            for x, ch, sgr, w in cells_of(line):
-                if ch != " " or "48;5" in sgr:
-                    old = fade and k > 3 and state != "fail"  # the oldest fade, but a failure stays readable
-                    sgr = ("48;5;237;38;5;245" if "48;5" in sgr else "38;5;241") if old else sgr
-                    out[2 * k + y + (0 if pole is None else 1), x] = (ch, sgr, w, ((turn["n"], i), y, x))
-    if pole is not None:
-        busy = T.state_of(calls[0][1], turn, last) == "active"
-        colour = 203 if alarm else T.COLORS.get(str(calls[0][1]["draw"].get("color")), 250) if busy else 240
-        path = [(-2, pole, "┃"), (-1, pole, "┃"), (0, pole, "┛")] + [(0, x, "━") for x in range(pole - 1, 2, -1)] + [(0, 2, "┏")]
-        for i, (y, x, ch) in enumerate(path):  # work runs down the thread
-            out[y, x] = (ch, f"38;5;{colour if alarm or (busy and (i - frame) % 6 < 2) or not busy else 238}", 1, ("thread", y, x))
+def outcome(call, turn, last, now):
+    # how a tool call stands: (state, words, colour)
+    state, took = T.state_of(call, turn, last), f"{(call['end'] or now) - call['t']:.1f}s"
+    note = T.clean(call["note"], 200) if call["note"] else ""
+    return (state, *{"ok": ("✔ " + (note or took), 114), "fail": ("✖ " + (note or "failed"), 203), "gone": ("no result", 240),
+                     "active": ("waiting for you · " + took, 221) if call.get("wait") else (took, 245)}[state])
+
+
+def system(call):
+    return T.clean(call["draw"].get("to", "?"), 28), T.COLORS.get(str(call["draw"].get("color")), 250)
+
+
+def named_of(turn):  # a turn's tool calls that have a name, with their place in the turn, the newest first
+    return [(i, call) for i, call in enumerate(turn["calls"]) if call["draw"]][::-1]
+
+
+def put(out, row, x, text, name):
+    # an ANSI text into {(row, column): cell}; x None: in the middle of that many columns, given as a tuple
+    cells = cells_of(text)
+    if isinstance(x, tuple):
+        x = max(0, (x[0] - (cells[-1][0] + cells[-1][3] if cells else 0)) // 2)
+    for at, ch, sgr, w in cells:
+        if ch != " ":
+            out[row, x + at] = (ch, sgr, w, (*name, at))
+
+
+def captions(turn, count, now, cols):
+    # what the lantern says: the newest call in the middle, and the ones before it fading below
+    out = {}
+    for k, (i, call) in enumerate(named_of(turn)[:count]):
+        (state, words, tone), (to, hue_), label = outcome(call, turn, True, now), system(call), T.fit(call["draw"].get("label", ""), cols - 4)
+        if k:
+            tone, hue_ = 131 if state == "fail" else (0, 243, 240, 238)[k], (0, 243, 240, 238)[k]
+        put(out, 3 * k, (cols,), T.c((255, 247, 243, 240)[k], label, bold=not k), ((turn["n"], i), "label"))
+        put(out, 3 * k + 1, (cols,), T.c(hue_, to) + "   " + T.c(tone, T.fit(words, cols - wid(to) - 7), bold=state == "fail" and not k), ((turn["n"], i), "more"))
+    return out
+
+
+def beads(turn, count, skip, now, cols, last):
+    # the calls of a turn to read through, as beads on a string that hangs from the lantern
+    out = {}
+    for k, (i, call) in enumerate(named_of(turn)[skip:skip + count]):
+        (state, words, tone), (to, hue_) = outcome(call, turn, last, now), system(call)
+        put(out, 2 * k, 3, T.c(203 if state == "fail" else hue_, "●"), ((turn["n"], i), "bead"))
+        put(out, 2 * k, 6, T.c(252, T.fit(call["draw"].get("label", ""), cols - 7)), ((turn["n"], i), "label"))
+        put(out, 2 * k + 1, 6, T.c(hue_, to) + "   " + T.c(tone, T.fit(words, cols - wid(to) - 10)), ((turn["n"], i), "more"))
+    return out
+
+
+# ---------- moons: the systems the agent reaches ----------
+
+BALL = [(math.sqrt(1 - y * y) * math.cos(i * 2.4), y, math.sqrt(1 - y * y) * math.sin(i * 2.4)) for i in range(44) for y in (1 - 2 * (i + 0.5) / 44,)]
+SEATS = ((-0.71, -0.62), (0.71, -0.62), (-0.71, 0.5), (0.71, 0.5), (-0.37, -1.5), (0.37, -1.5))  # x in half panes, y in lanterns
+
+
+def moons_of(turn, now, cols, size, phase):
+    # the systems of a turn, each at its seat around the lantern: [(x, y, name, colour, its newest call)], from the lantern's middle
+    seats, order = {}, []
+    for _, call in named_of(turn)[::-1]:
+        to, tone = system(call)
+        if to not in order:
+            order.append(to)
+        seats[order.index(to) % len(SEATS)] = (to, tone, call)
+    return [(SEATS[k][0] * cols, SEATS[k][1] * size + 2 * math.sin(phase * 0.5 + k * 1.7), *what) for k, what in seats.items()]
+
+
+def orbit(turn, phase, now, cols, middle, size, near):
+    # the particles of the moons, (x, y, colour) in dots: work streams out to a system, and its answer comes back
+    # size: the lantern's radius in dots; near: 0 with the moons inside it, 1 with them at their seats
+    out, midy, c, d = [], middle * 4, math.cos(phase * 0.7), math.sin(phase * 0.7)
+    for x, y, _, tone, call in moons_of(turn, now, cols, size, phase):
+        busy, since = call["end"] is None, now - (call["end"] or now)
+        lit = busy or since < 1.2
+        face = 203 if call["ok"] is False and since < 6 else tone
+        r, far = (8 + 1.2 * math.sin(phase * 2)) if busy else 6.5, math.hypot(x, y) or 1
+        for bx, by, bz in BALL:
+            out.append((cols + x * near + r * (bx * c - bz * d), midy + y * near + r * by, 237 if bx * d + bz * c <= 0 else face if lit or by < 0.3 else 240))
+        if lit and near > 0.9:
+            for k in range(46):
+                if not busy and k * 0.618 % 1 < since / 1.2:
+                    continue  # the answer thins out as it arrives
+                t = (k / 46 + (phase * 0.16 if busy else -since * 0.9)) % 1
+                out_, bend = size * 0.97 + (far - size * 0.97 - r - 1) * t, 9 * math.sin(math.pi * t) * (1 if x * y < 0 else -1)
+                out.append((cols + x / far * out_ - y / far * bend, midy + y / far * out_ + x / far * bend, tone if busy else 120 if call["ok"] else 203))
+    return out
+
+
+def string(high, phase, cols, middle, size, top, alarm):
+    # the string the beads hang on: from the lantern's south pole in a loose curve to the first bead, then down, swaying
+    x0, y0, x1, y1, out = cols - 0.18 * size, middle * 4 + 0.87 * size, 7, top * 4 + 2, []
+    long = 170 + 4 * (high - 1)  # high: the rows from the first bead to the last
+    for k in range(long):
+        if k < 170:
+            t = k / 170
+            u, sag = 1 - t, 3 * math.sin(phase * 0.6 + 5 * t) * math.sin(math.pi * t)
+            x = u ** 3 * x0 + 3 * u * u * t * x0 + 3 * u * t * t * (x1 + 6) + t ** 3 * x1
+            y = u ** 3 * y0 + 3 * u * u * t * (y0 + 9) + 3 * u * t * t * (y1 - 12) + t ** 3 * y1 + sag
+        else:
+            x, y = x1 + 0.9 * math.sin(phase * 0.6 + k * 0.05), y1 + k - 170
+        out.append((x, y, 203 if alarm else 123 if (k / 90 - phase * 0.35) % 1 < 0.1 else 238))
     return out
 
 
@@ -322,16 +399,24 @@ class Stage:
                 dots[py // 4, px // 2] = bits | BITS[px % 2][py % 4], max(had, col)
         return {(y + top, x): c for (y, x), c in seen.items()} if top else seen, dots
 
-    def paint(self, now, ball, cols, rows, calls=None, top=0):
-        # calls: another stage, shown over this one from row top on
+    def paint(self, now, ball, cols, rows, calls=None, top=0, sparks=()):
+        # calls: another stage, shown over this one from row top on; sparks: free particles behind both
         seen, dots = self.layer(now, ball, cols, rows)
+        for x, y, col in sparks:
+            px, py = int(x), int(y)
+            if 0 <= px < cols * 2 and 0 <= py < rows * 4:
+                bits, had = dots.get((py // 4, px // 2), (0, 0))
+                dots[py // 4, px // 2] = bits | BITS[px % 2][py % 4], had or col
         if calls:
             over, more = calls.layer(now, [], cols, rows, top)
             seen = {**seen, **over}
             dots.update((k, (dots.get(k, (0, 0))[0] | bits, col)) for k, (bits, col) in more.items())
-        out = []
+        out, full = [], {y for y, _ in seen} | {y for y, _ in dots}
         for y in range(rows):
             row, x, style = "", 0, ""
+            if y not in full:
+                out.append(" " * cols + E + "0m")
+                continue
             while x < cols:
                 cell, dot = seen.get((y, x)), dots.get((y, x))
                 ch, want, w = (cell[0], cell[1], cell[2]) if cell else (chr(0x2800 + dot[0]), f"38;5;{dot[1]}", 1) if dot else (" ", "", 1)
@@ -388,8 +473,8 @@ def paint_loop(canvas, screen=False):
     speed, awake, looked, told = SLOW, True, 0, None
     calls, hung, middle, top, mood, failed = Stage(), (), None, 0, None, None  # the layer with the tool calls, and the lantern's place and mood
     calls.cells = {}
-    prs, logs, reading, skip, opened, at_turn = [], [], False, 0, None, 0  # the tool calls opened with t: their pages, how far they are scrolled, during which turn
-    drew = time.time()
+    prs, logs, reading, skip, opened, at_turn, near = [], [], False, 0, None, 0, 0  # the tool calls opened with t: their pages, how far they are scrolled, during which turn
+    drew = due = time.time()
     phase, before, turned, born, checked = 0.0, time.time(), 0, os.path.getmtime(__file__), 0
     try:
         while leave is None:
@@ -422,8 +507,8 @@ def paint_loop(canvas, screen=False):
             if toggled:
                 n = at_turn if b"t" in typed else turns[-1]["n"]
                 reading, skip, opened = not reading, 0, turns[-1]["n"]
-                near = [p for p in (logs if reading else drawings) if p[0]["n"] <= n] or (logs if reading else drawings)
-                here = None if near[-1][0] is turns[-1] else ((near[-1][0]["n"], 0), None)  # the same turn, or the nearest one before it
+                upto = [p for p in (logs if reading else drawings) if p[0]["n"] <= n] or (logs if reading else drawings)
+                here = None if upto[-1][0] is turns[-1] else ((upto[-1][0]["n"], 0), None)  # the same turn, or the nearest one before it
             pages = logs if reading else drawings
             home = newest(pages)
             mark = (name(pages[home])[0], drawn(pages[home]))
@@ -450,11 +535,8 @@ def paint_loop(canvas, screen=False):
             # the turn's tool calls: under the lantern while it works, or the last one alone below its drawings if there is room
             turn, radius, dt = page[0], min(cols * 2, rows * 4) * FULL / 4, 1 - math.exp(-6 * min(0.2, now - drew))
             drew, working = now, at == home and busy_turn(pages)
-            fits, named = int(rows - 2 * radius - 5) // 2, sum(bool(c["draw"]) for c in turn["calls"]) if turn else 0
-            count = fits if reading else 0 if not working else min(CALLS, fits) if not fresh else int(max(y for y, _ in fresh) < rows - 4)
-            skip = max(0, min(skip, named - count)) if reading else 0
-            pole = None if fresh else int(cols / 2 - 0.09 * radius * 4 * 0.95)
-            row_of = lambda n: rows / 2 if fresh or not n else radius + max(0, rows - 2 * radius - 4 - 2 * n) / 2
+            fits, named = int(rows - 2 * radius - 5) // 2, len(named_of(turn)) if turn else 0
+            skip = max(0, min(skip, named - fits)) if reading else 0
             failure, waits = moods(turn if live else None, now)
             if failed is None or failure != failed:
                 mood = (RED, now, now + 3) if failure > now - 5 else mood
@@ -464,15 +546,26 @@ def paint_loop(canvas, screen=False):
             elif not waits and mood and mood[2] is None:
                 mood = (*mood[:2], now)
             alarm = bool(mood and mood[0] is RED and now < mood[2])
-            hang = calls_of(turn, count, frame, now, cols, pole, alarm, skip, live, not reading) if count > 0 and named else {}
-            shown_now = len({c[3][0] for c in hang.values()} - {"thread"})
-            goal = row_of(shown_now)
+            talking = working and not reading and not fresh and named > 0
+            above = radius * (1.5 if talking and len(moons_of(turn, now, cols, 1, 0)) > 4 else 1) + 2  # the lantern, and the moons over it
+            said = max(1, min(SAID, int(rows - above - radius - 1) // 3))
+            count = fits if reading else 0 if not named or not working else said if not fresh else int(max(y for y, _ in fresh) < rows - 4)
+            hang = {} if not named or count < 1 else beads(turn, count, skip, now, cols, live) if reading else captions(turn, count, now, cols)
+            shown_now = min(count, named - skip) if hang else 0
+            goal = rows / 2 if fresh or not hang else (radius + max(0, rows - 2 * radius - 4 - 2 * shown_now) / 2 if reading else above + max(0, rows - above - radius - 1 - 3 * said) / 2)
             middle = goal if middle is None else middle + (goal - middle) * dt
-            under = rows - 2 if fresh else middle + radius * 0.88 + 2
+            under = rows - 2 if fresh else middle + radius + (3 if reading else 2)
             top = under if not calls.cells and not calls.flights else top + (under - top) * (dt if fresh else 1)
+            near += (talking - near) * min(1, dt * 0.7)
+            if talking and near > 0.8:
+                for x, y, to, tone, call in moons_of(turn, now, cols, radius * 4, 0):
+                    put(hang, round(middle + y / 4 + 2.6) - round(top), max(0, min(cols - wid(to), int(cols / 2 + x / 2 - wid(to) / 2))), T.c(tone if call["end"] is None else 242, to), (("moon", to), "name"))
             tint = mood and (mood[0], (now - mood[1]) / 0.6, (now - mood[2]) / 0.9 if mood[2] and now > mood[2] else 0)
             ball = globe(phase, cols, rows, middle, tint) if not fresh or want != key or stage.flights else []  # not needed behind a drawing
-            state = (turn["n"], skip, count, tuple((i, T.state_of(c, turn, live), str(c["note"]), str(c.get("wait"))) for i, c in enumerate(turn["calls"]) if c["draw"])[-count - skip:]) if hang else ()
+            sparks = orbit(turn, phase, now, cols, middle, radius * 4, near) if turn and near > 0.05 and not reading else []
+            if reading and hang:
+                sparks = string(shown_now * 2 - 1, phase, cols, middle, radius * 4, round(top), alarm)
+            state = (turn["n"], skip, reading, near > 0.8, tuple((i, T.state_of(c, turn, live), str(c["note"]), str(c.get("wait"))) for i, c in named_of(turn)[skip:skip + count])) if hang else ()
             scrolled = bool(state and hung and hung[0] and state[0] == hung[0][0] and state[1] != hung[0][1])
             if (state, bool(fresh)) != hung:
                 lift = round(top) * 4
@@ -486,7 +579,7 @@ def paint_loop(canvas, screen=False):
                 stage.go(fresh, now, ball, TURN if way else 0.45 if toggled else 0.6 if again else 1, way) if not (key is None and fresh is None) else None
                 key = want
             stage.cells = fresh  # connections shimmer and parts pulse on, in the same cells
-            shown = stage.paint(now, ball, cols, rows, calls, round(top)) + ["", *bar, footer(page, at, len(pages), not live and busy_turn(pages), cols, (skip + 1, min(named, skip + count), named) if reading else None)]
+            shown = stage.paint(now, ball, cols, rows, calls, round(top), sparks) + ["", *bar, footer(page, at, len(pages), not live and busy_turn(pages), cols, (skip + 1, min(named, skip + count), named) if reading else None)]
             sys.stdout.write(E + "?2026h" + "".join(f"{E}{i + 1};1H{r}{E}K" for i, r in enumerate(shown) if i >= len(last) or last[i] != r) + E + "?2026l")
             sys.stdout.flush()
             last = shown
@@ -494,8 +587,8 @@ def paint_loop(canvas, screen=False):
                 checked, leave = now, T.newer_code(canvas, born, os.path.abspath(__file__))
             if b"m" in typed:
                 leave = os.path.join(os.path.dirname(os.path.abspath(__file__)), "terminal.py")
-            pause = max(0.005, (0.02 if stage.flights or stage.slides or calls.flights or calls.slides else 0.1 if fresh else 0.04 if busy_turn(pages) else 0.07) - (time.time() - now))
-            select.select([fd] if saved else [], [], [], pause)  # a key ends it early
+            due = max(due + 1 / FPS, time.time())  # an even beat, whatever a frame took
+            select.select([fd] if saved else [], [], [], max(0, due - time.time()))  # a key ends it early
     except KeyboardInterrupt:
         pass
     finally:
@@ -554,20 +647,22 @@ def selftest():
     turn = turns_of(work)[0]
     log, up = Stage(), now + 30
     log.cells = {}
-    log.go(calls_of(turn, 6, 0, 5, 80, 30), up, [], 0.45, 0, [(60, -20, 80, None, None)] * 50)
+    log.go(captions(turn, SAID, 5, 80), up, [], 0.45, 0, [(60, -20, 80, None, None)] * 50)
     text = lambda t, stage, top: "\n".join(re.sub("[\u2800-\u28ff]", " ", r) for r in plain(Stage().paint(t, [], 80, 24, stage, top)))
     said = text(up + 3, log, 4)
-    olds = [re.sub("[┏┗┣┃]", "", r).strip() for i, c in enumerate(turn["calls"]) for r in plain(T.edge_rows(c, T.state_of(c, turn, True), i, 3, 0, 5, 8, 80))]
-    assert all(r in said for r in olds), (olds, said)  # word for word what the scrolling viewer says
-    assert said.index("Doing thing 3") < said.index("Doing thing 2") < said.index("Doing thing 1") and "✖ it broke" in said and "┛" in said
-    assert [p[0]["n"] for p in logs_of(turns_of(work + [ops[2], ops[4]]))] == [1, 3]  # a turn without calls is left out, the last one is there
-    old = "\n".join(plain(["".join(c[0] for _, c in sorted(calls_of(turn, 1, 0, 5, 80, 30, skip=1, last=False).items()))]))
-    assert "Doingthing2" in old and "thing3" not in old and "thing1" not in old  # its cells hold no spaces
+    assert said.index("Doing thing 3") < said.index("Doing thing 2") < said.index("✖ it broke") < said.index("Doing thing 1") and "⚙️ Tool 3   4.0s" in said, said
     ended = turns_of(work + [{"op": "done", "id": 3, "t": 3, "ok": True}])[0]
-    log.go(calls_of(ended, 6, 0, 5, 80, 30), up + 3.5, [], 0.45, 0, [])
-    assert "Doing thing 3" in text(up + 3.7, log, 4) and "✔" not in text(up + 3.55, log, 4).split("Doing thing 2")[0]
+    log.go(captions(ended, 3, 5, 80), up + 3.5, [], 0.45, 0, [])
+    assert "Doing thing 3" in text(up + 3.7, log, 4) and "✔" not in text(up + 3.55, log, 4).split("Doing thing 2")[0]  # its words stay, its outcome forms
     log.go({}, up + 5, [], 0.45, 0, [])
     assert not text(up + 9, log, 4).strip()  # gone when the turn is over
+    log.go(beads(turn, 2, 1, 5, 80, True), up + 10, [], 0.45, 0, [(60, -20, 80, None, None)])
+    said = text(up + 13, log, 4)  # to read through: every call in full, from the second newest on
+    assert "Doing thing 3" not in said and all(w in said for w in ("●  Doing thing 2", "⚙️ Tool 2   ✖ it broke", "●  Doing thing 1", "⚙️ Tool 1   ✔ went well"))
+    assert [p[0]["n"] for p in logs_of(turns_of(work + [ops[2], ops[4]]))] == [1, 3]  # a turn without calls is left out, the last one is there
+    lit = lambda t: sum(c in (75, 203, 120) for *_, c in orbit(turn, t, t, 80, 12, 30, 1))
+    assert lit(5) > lit(60) > 0  # the third call still runs; the answers of the first two have long arrived
+    assert len(moons_of(turn, 5, 80, 30, 0)) == 3 and string(5, 1, 80, 12, 30, 24, False)
     assert moods(turn, 5) == (2, 0) and moods(turns_of(work + [{"op": "wait", "id": 3, "t": 4}])[0], 5) == (2, 4)
     reds = lambda mood: sum(c in RED for *_, c in globe(1, 60, 20, 8, mood))
     assert reds(None) == 0 and 0 < reds((RED, 0.5, 0)) < COUNT == reds((RED, 9, 0)) and reds((RED, 9, 9)) == 0  # comes in, fills it, and leaves
@@ -583,6 +678,30 @@ def selftest():
     b, c = plain(st.paint(now + 9.17, ball, 60, 20)), plain(st.paint(now + 9.5, ball, 60, 20))
     row = lambda rows: next(i for i, r in enumerate(rows) if "│ box │ ━━▶" in re.sub("[\u2800-\u28ff]", " ", r))  # sparks may cross its gaps
     assert row(a) > row(b) > row(c)  # the drawing on both pages glides there in one piece
+    # the loop itself, in a terminal of its own, with keys pressed
+    import fcntl, json, pty, struct, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "s.canvas"), "w") as f:
+            f.writelines(json.dumps(o) + "\n" for o in work[:4] + [{**ops[1], "t": 1}, {"op": "end", "n": 1, "t": 3}, {"op": "turn", "n": 2, "t": time.time()}, {"op": "call", "id": 8, "t": time.time()}, {"op": "draw", "id": 8, "to": "moon rises", "label": "x"}, *[{**o, "t": time.time()} for i in (5, 6, 7, 9) for o in call(i)]])
+        pid, fd = pty.fork()
+        if not pid:
+            os.environ.pop("HERDR_PANE_ID", None)
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), "view", os.path.join(d, "s.canvas")])
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 80, 0, 0))
+
+        def until(words, key=b""):
+            os.write(fd, key)
+            raw, got, end = b"", "", time.time() + 6
+            while words not in got and time.time() < end:
+                if select.select([fd], [], [], 0.1)[0]:
+                    raw += os.read(fd, 1 << 16)
+                    got = re.sub("[\u2800-\u28ff]", " ", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "ignore")))
+            assert words in got, (words, got[-600:])
+        try:
+            until("Doing thing 9"), until("moon rises")  # the running turn: its caption, and its system beside the lantern
+            until("calls 1-5 of 5", b"t"), until("Doing thing 1", b"\x1b[D"), until("│ box │", b"t"), until("m: pages", b"m"), until("t calls", b"m")
+        finally:
+            os.kill(pid, signal.SIGKILL), os.waitpid(pid, 0), os.close(fd)  # not SIGTERM: it would wait for its last output to be read
     print("ok")
 
 
