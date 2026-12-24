@@ -271,6 +271,13 @@ def selftest():
             assert handle("draw", None)["text"].startswith("NOT drawn: KeyError") and handle("prompt", None) == {}  # a broken message is answered, never raised
             assert os.path.exists(os.path.join(d, "sidecanvas.log"))  # and logged; here not in the log a real failure is looked for in
             handle("screen", {**s, "up": True, "cols": 100})
+            uid, home = os.getuid, os.environ.get("HOME", "")
+            try:  # a temp folder of somebody else, as on Linux: our files are not left where others can put theirs first
+                assert store.private("x") == os.path.join(d, "x")
+                os.getuid, os.environ["HOME"] = lambda: uid() + 1, d
+                assert store.private("x") == os.path.join(d, ".cache", "sidecanvas", "x") and os.stat(os.path.join(d, ".cache", "sidecanvas")).st_mode & 0o77 == 0
+            finally:
+                os.getuid, os.environ["HOME"] = uid, home
             os.chdir(d)
             append("bare.canvas", {"a": 1})  # a path with no folder in it
             asked = [{"id": 1, "method": "tools/call", "params": ["draw"]}, {"id": 2, "method": "tools/call", "params": {"name": "paint"}},

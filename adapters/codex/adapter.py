@@ -19,6 +19,7 @@ import os, re, sys, tempfile
 ME = os.path.abspath(__file__)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(ME))))
 from adapters import hookshape
+from core import store
 from viewers import herdr
 
 
@@ -45,7 +46,7 @@ class Codex(hookshape.Harness):
         sid = re.sub(r"[^\w-]", "", str(ev.get("session_id") or ev.get("sessionId") or ""))
         if not sid:
             return None
-        note = os.path.join(tempfile.gettempdir(), "sidecanvas-sid-" + sid)
+        note = store.private("sidecanvas-sid-" + sid)
         try:
             pane = open(note).read().strip() or None
         except OSError:

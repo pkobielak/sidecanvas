@@ -76,7 +76,17 @@ def set_screen(canvas, up, cols=None, pid=None):
     os.replace(canvas + ".screen.tmp", canvas + ".screen")  # a reader never sees half a record
 
 
+def private(name):
+    # a small file outside the session's folder. On Linux everybody shares the temp folder and could put a file of this name
+    # there first, so where that folder is not ours the file goes to our home.
+    folder = tempfile.gettempdir()
+    if os.stat(folder).st_uid != os.getuid():
+        folder = os.path.join(os.path.expanduser("~"), ".cache", "sidecanvas")
+        os.makedirs(folder, 0o700, exist_ok=True)
+    return os.path.join(folder, name)
+
+
 def log_error():
     # the canvas must never disturb a session; leave a trace instead
-    with open(os.path.join(tempfile.gettempdir(), "sidecanvas.log"), "a") as log:
+    with open(private("sidecanvas.log"), "a") as log:
         log.write(time.strftime("%F %T ") + traceback.format_exc() + "\n")

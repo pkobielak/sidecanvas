@@ -11,7 +11,7 @@ import json, os, shlex, socket, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from core.rules import canvas_line
-from core.store import PR_URL, append, screen, set_screen
+from core.store import PR_URL, append, private, screen, set_screen
 
 VIEWER = os.path.join(ROOT, "viewers", "pages.py")
 
@@ -59,7 +59,7 @@ def on_screen():
 
 
 def state_path(pane):
-    return os.path.join(tempfile.gettempdir(), "sidecanvas-" + (pane or "").replace(":", "-") + ".json")
+    return private("sidecanvas-" + (pane or "").replace(":", "-") + ".json")
 
 
 def read_state(pane):
