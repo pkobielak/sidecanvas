@@ -222,9 +222,10 @@ def selftest():
         pic(3, 5, "<yellow>◐ hooks</yellow>"), f.flush()
         assert stale(f.name, "Row 3 of drawing 3 is green as well.", 9)["num"] == 3  # said in text, not on the canvas
         assert stale(f.name, "See drawing 3.", 4) is None and stale(f.name, "See drawing 1.", 9) is None  # sent this turn; nothing open
-    cwd, stdin = os.getcwd(), sys.stdin
+    cwd, stdin, temp = os.getcwd(), sys.stdin, tempfile.tempdir
     with tempfile.TemporaryDirectory() as d:
         try:
+            tempfile.tempdir = d
             append(os.path.join(d, "new-folder", "x.canvas"), {"a": 1})  # a folder that does not exist yet
             assert load(os.path.join(d, "new-folder", "x.canvas")) == [{"a": 1}]
             s = {"session": "s", "dir": d, "adapter": "test"}
@@ -266,6 +267,7 @@ def selftest():
             handle("screen", {**s, "up": True, "cols": 100, "pid": 2 ** 22 + 12345})  # a screen whose process is gone
             assert store.screen(cv)["up"] is False and drawn("█").startswith("NOT drawn: the canvas is off")
             assert handle("draw", None)["text"].startswith("NOT drawn: KeyError") and handle("prompt", None) == {}  # a broken message is answered, never raised
+            assert os.path.exists(os.path.join(d, "sidecanvas.log"))  # and logged; here not in the log a real failure is looked for in
             handle("screen", {**s, "up": True, "cols": 100})
             os.chdir(d)
             append("bare.canvas", {"a": 1})  # a path with no folder in it
@@ -283,5 +285,5 @@ def selftest():
             assert json.loads(said.getvalue())["result"]["isError"] is True
         finally:
             os.chdir(cwd)
-            sys.stdin = stdin
+            sys.stdin, tempfile.tempdir = stdin, temp
     print("ok")
