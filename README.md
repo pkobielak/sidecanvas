@@ -20,6 +20,8 @@ sidecanvas opens a pane next to each Claude Code or Codex session in [herdr](htt
 
 - **Drawn answers.** Amounts, timelines, comparisons, architectures and plans go on the canvas as coloured, animated text art. The chat points at each drawing by number and does not repeat it.
 - **Live builds.** For longer work Claude draws the parts first, then redraws them as each one goes from waiting to in progress to built.
+- **One page per turn.** Each turn's drawings get the whole pane, and you page back through the session. A drawing that is redrawn in a later turn is copied to that turn's page, so earlier pages stay as they were (not in Amp).
+- **A lantern while it works.** Until there is a drawing, a turning lantern of particles holds the page, with the tool calls hanging from it. It turns red when a call fails and amber while one waits for you, and its particles become the drawing (not in Amp).
 - **Named tool calls.** Each tool call shows as one short line: what it does and how it ended.
 - **Pull requests in view.** A pull request opened in the session is pinned to a bar with its status and checks (not in Amp).
 
@@ -81,7 +83,12 @@ The Portal tab opens with a thread's first prompt, and a `Canvas` button above t
 |---|---|
 | `/sidecanvas:canvas off` (Codex and Amp: the message `canvas off`) | close the pane and get complete text answers; in Amp the page stays and says it is off |
 | `/sidecanvas:canvas on` (Codex and Amp: the message `canvas on`) | bring the pane back, with earlier drawings kept |
-| mouse wheel, `↑` `↓`, `PgUp` `PgDn`, `g` `G` | scroll the canvas (in Amp the page scrolls like any page) |
+| mouse wheel, `←` `→` | turn the pages; `g` and `G` go to the first and the newest |
+| `t` | open the tool calls of the page's turn: `↑` `↓` scroll them, `←` `→` go to other turns, `t` goes back |
+| `r` | form the page out of the lantern again |
+| `m` | switch between the pages and one long scroll of all turns, for this pane |
+
+The keys work once you click the canvas pane. In Amp the canvas is one long page that scrolls like any other. A canvas in a herdr tab you are not looking at stands still, and catches up when you come back.
 
 **Update:** every push to this repository is a new version. Restart open sessions after an update; a session that was open during it may lose its canvas until then.
 
@@ -104,7 +111,7 @@ Python standard library only; the Amp adapter is TypeScript, as Amp requires.
 | Part | Role |
 |---|---|
 | `core/` | the canvas itself: the drawing rules, the checks a drawing must pass, when the model is sent back, a session's files, and `rows.py`, which names tool calls and folds the session into turns. It knows no harness and no screen |
-| `viewers/` | what shows a session's canvas: `terminal.py` paints it in a pane, `herdr.py` opens and finds that pane, `web.html` is the page for Amp |
+| `viewers/` | what shows a session's canvas in a pane: `pages.py` a page per turn, `terminal.py` all turns in one scroll; `herdr.py` opens and finds that pane, `web.html` is the page for Amp |
 | `adapters/` | one folder per harness with its screen: `claude-code`, `codex`, `amp`. An adapter translates its harness's events into the core's messages and the answers back |
 | `canvas.py` | the command line over `core/` |
 
@@ -116,7 +123,7 @@ By hand, inside the session's herdr pane:
 
 | Command | Does |
 |---|---|
-| `python3 viewers/terminal.py view <session>.canvas` | shows an old session's canvas |
+| `python3 viewers/pages.py view <session>.canvas` | shows an old session's canvas |
 | `python3 viewers/herdr.py pr <url>` | puts a pull request on the bottom bar |
 
 ## What it does on your machine

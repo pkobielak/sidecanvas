@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The terminal viewer: paints a session's canvas file in a pane and names the session's tool calls as rows.
+"""The scrolling view of a session's canvas: every turn below the last one, with its tool calls named as rows.
+
+viewers/pages.py is the view a pane opens with; the m key goes from one to the other. This file also holds what both share.
 
   terminal.py live <canvas_file> [adapter]     the pane command: row namer + viewer
   terminal.py view <canvas_file>               viewer only (look at an old session)
@@ -20,6 +22,7 @@ from core.checks import ROWS, TAG, clean, wid
 from core.store import append, load, set_screen
 from core import rows
 from core.rows import Worker, fold, namer_of, render_loop
+from viewers.herdr import on_screen
 
 E = "\x1b["
 COLORS = {"orange": 214, "blue": 75, "green": 114, "purple": 141, "cyan": 80, "yellow": 221, "pink": 211, "grey": 250, "white": 255, "red": 203}
@@ -258,7 +261,7 @@ def draw(turns, lat, model, miss, prs, frame, scroll=0):
     room = max(3, rows - 2 - len(bar))
     top = max(0, len(lines) - room)
     scroll = max(0, min(scroll, top))
-    where = c(221, f" · ↑ {scroll} lines up (G = newest)") if scroll else c(240, " · scroll: wheel, ↑↓, PgUp/PgDn")
+    where = c(221, f" · ↑ {scroll} lines up (G = newest) · m: pages") if scroll else c(240, " · m: pages · scroll: wheel, ↑↓, PgUp/PgDn")
     footer = c(240, " canvas") + where + c(240, f" · {clean(model, 30)} · {speed}") + (c(221, f" · drawing {pending}…") if pending else "") + (c(203, f" · {miss} missed") if miss else "")
     body = lines[top - scroll: top - scroll + room]
     pinned = "".join(f"{E}{rows - len(bar) + k};1H" + line + E + "K" for k, line in enumerate(bar))
@@ -271,29 +274,33 @@ draw.screen, draw.seen = None, None
 
 
 def scrolled(fd, scroll, page):
+    # the new scroll position, and whether m was pressed
+    other = False
     while select.select([fd], [], [], 0)[0]:
         data = os.read(fd, 256)
         if not data:
             break
         up = data.count(b"\x1b[A") + data.count(b"k") + data.count(b"\x1b[<64;")  # arrow, k, wheel
         down = data.count(b"\x1b[B") + data.count(b"j") + data.count(b"\x1b[<65;")
+        other = other or b"m" in re.sub(rb"\x1b\[[<\d;]*[A-Za-z~]", b"", data)  # without the mouse: a click ends with an m too
         scroll += 3 * (up - down) + page * (data.count(b"\x1b[5~") - data.count(b"\x1b[6~"))
         if b"G" in data or b"\x1b[F" in data or b"\x1b[4~" in data:
             scroll = 0  # End: follow the newest again
         if b"g" in data or b"\x1b[H" in data or b"\x1b[1~" in data:
             scroll = 10 ** 6  # Home: draw() clamps it to the oldest line
-    return max(0, scroll)
+    return max(0, scroll), other
 
 
-def newer_code(canvas, born):
-    # the file to restart the viewer into: the copy the session's adapter runs from now (a plugin update installs into a
-    # new folder; viewers/herdr.py records it), or this file after it changed. Only code that at least parses.
-    me = os.path.abspath(__file__)
+def newer_code(canvas, born, me=os.path.abspath(__file__)):
+    # the file to restart the viewer into: the same view in the copy the session's adapter runs from now (a plugin update
+    # installs into a new folder; viewers/herdr.py records it), or this file after it changed. Only code that at least parses.
     try:
-        want = open(canvas + ".viewer").read().strip()
+        folder = os.path.dirname(open(canvas + ".viewer").read().strip())
     except OSError:
-        want = ""
-    for path in ([want] if want and want != me else []) + [me]:
+        folder = ""
+    # a copy without pages.py is an older one: the hooks of a session from before the update still point there
+    moved = folder and folder != os.path.dirname(me) and os.path.exists(os.path.join(folder, "pages.py"))
+    for path in ([os.path.join(folder, os.path.basename(me))] if moved else []) + [me]:
         try:
             if path == me and os.path.getmtime(me) == born:
                 continue
@@ -308,13 +315,18 @@ def paint_loop(canvas, screen=False):
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))  # so the hook can stop us and the terminal is restored
     sys.stdout.write(E + "?1049h" + E + "?25l" + E + "?7l" + E + "?1000h" + E + "?1006h")  # alt screen, hide cursor, no line wrap, wheel events
     size, state, frame, scroll = -1, ([], [], rows.MODEL, 0, []), 0, 0
-    born, reload = os.path.getmtime(__file__), False
+    born, reload, awake, looked = os.path.getmtime(__file__), False, True, 0
     fd, saved = sys.stdin.fileno(), None
     if sys.stdin.isatty():
         saved = termios.tcgetattr(fd)
         tty.setcbreak(fd)  # keys arrive at once and are not echoed; Ctrl-C still works
     try:
         while True:
+            if time.time() - looked > 0.2:
+                awake, looked = on_screen(), time.time()
+            if frame and not awake and draw.seen == shutil.get_terminal_size((90, 40)).columns:  # nobody sees it: stand still
+                time.sleep(0.25)
+                continue
             try:
                 now_size = os.path.getsize(canvas)
             except OSError:
@@ -322,7 +334,10 @@ def paint_loop(canvas, screen=False):
             if now_size != size:
                 size, state = now_size, fold(load(canvas))
             if saved:
-                scroll = scrolled(fd, scroll, max(1, shutil.get_terminal_size((90, 40)).lines - 4))
+                scroll, other = scrolled(fd, scroll, max(1, shutil.get_terminal_size((90, 40)).lines - 4))
+                if other:
+                    reload = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages.py")
+                    break
             scroll = draw(*state, frame, scroll)
             frame += 1
             if frame % 10 == 0:
@@ -341,14 +356,14 @@ def paint_loop(canvas, screen=False):
         os.execv(sys.executable, [sys.executable, reload] + sys.argv[1:])
 
 
-def live(canvas, adapter=None):
+def live(canvas, adapter=None, paint=paint_loop):
     namer = namer_of(adapter)
     rows.MODEL = getattr(namer, "MODEL", rows.MODEL)
     set_screen(canvas, True, None, os.getpid())
     threading.Thread(target=render_loop, args=(canvas, canvas + "-events", Worker(namer) if namer else None), daemon=True).start()
     threading.Thread(target=pr_loop, args=(canvas,), daemon=True).start()
     try:
-        paint_loop(canvas, screen=True)
+        paint(canvas, screen=True)
     finally:
         set_screen(canvas, False)
 
@@ -413,7 +428,10 @@ def selftest():
     with tempfile.TemporaryDirectory() as d:
         me, cv, other = os.path.abspath(__file__), os.path.join(d, "x.canvas"), os.path.join(d, "terminal.py")
         assert newer_code(cv, os.path.getmtime(me)) is None and newer_code(cv, 0) == me  # unchanged; changed
-        open(cv + ".viewer", "w").write(other)
+        open(cv + ".viewer", "w").write(os.path.join(d, "pages.py"))
+        open(other, "w").write("x = 1")
+        assert newer_code(cv, os.path.getmtime(me)) is None  # a version from before there were pages: stay
+        os.remove(other), open(os.path.join(d, "pages.py"), "w").close()
         assert newer_code(cv, os.path.getmtime(me)) is None  # the named copy does not exist: stay
         open(other, "w").write("x = (")
         assert newer_code(cv, os.path.getmtime(me)) is None  # it does not parse: stay

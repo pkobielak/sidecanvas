@@ -6,14 +6,14 @@ agent pane (which session's canvas it shows, the viewer's pane, whether the huma
 
   herdr.py pr <url>    put a pull request on the bottom bar of this pane's canvas by hand
 """
-import json, os, shlex, subprocess, sys, tempfile, time
+import json, os, shlex, socket, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from core.rules import canvas_line
 from core.store import PR_URL, append, screen, set_screen
 
-VIEWER = os.path.join(ROOT, "viewers", "terminal.py")
+VIEWER = os.path.join(ROOT, "viewers", "pages.py")
 
 
 def herdr(*args):
@@ -40,6 +40,22 @@ def agent_panes(agent, cwd):
 
 def pane_shows(pane, text):
     return text in subprocess.run(["herdr", "pane", "read", pane, "--source", "recent-unwrapped", "--lines", "80", "--format", "text"], capture_output=True, text=True, timeout=5).stdout
+
+
+def on_screen():
+    # is the human looking at the tab this pane is in? Yes wherever that cannot be told: a canvas must never freeze in sight.
+    # Asked several times a second by every open canvas, so over herdr's socket (0.1 ms), not with its command.
+    def ask(method, **params):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(0.5)
+            s.connect(os.environ["HERDR_SOCKET_PATH"])
+            s.sendall((json.dumps({"id": "sidecanvas", "method": method, "params": params}) + "\n").encode())
+            return json.loads(s.makefile().readline())["result"]
+    try:
+        tab = ask("pane.get", pane_id=os.environ["HERDR_PANE_ID"])["pane"]["tab_id"]  # a pane can move to another tab
+        return ask("tab.get", tab_id=tab)["tab"]["focused"] is not False
+    except (KeyError, OSError, TypeError, ValueError):
+        return True
 
 
 def state_path(pane):
@@ -115,6 +131,7 @@ def switch(pane, arg):
 
 
 def selftest():
+    import threading
     with tempfile.TemporaryDirectory() as d:
         old, tempfile.tempdir = tempfile.tempdir, d
         try:
@@ -130,6 +147,21 @@ def selftest():
             assert switch("w1:p1", "sideways").startswith("CANVAS: nothing changed")
             assert switch("w1:p1", "off").startswith("CANVAS off") and read_state("w1:p1")["off"] is True  # no viewer pane of ours: herdr is not called
             assert switch("w9:p9", "on").startswith("CANVAS: this session is not known")
+            # a stand-in for herdr's socket: the pane's tab is in sight, then it is not, then herdr is gone
+            env, sock = dict(os.environ), socket.socket(socket.AF_UNIX)
+            os.environ.update(HERDR_SOCKET_PATH=os.path.join(d, "s"), HERDR_PANE_ID="w1:p1")
+            sock.bind(os.path.join(d, "s")), sock.listen(4)
+
+            def answer(*focused):
+                for f in focused:
+                    for result in ({"pane": {"tab_id": "t"}}, {"tab": {"focused": f}}):
+                        with sock.accept()[0] as c:
+                            c.makefile().readline(), c.sendall((json.dumps({"result": result}) + "\n").encode())
+            threading.Thread(target=answer, args=(True, False), daemon=True).start()
+            assert on_screen() is True and on_screen() is False
+            sock.close(), os.remove(os.path.join(d, "s"))
+            assert on_screen() is True
+            os.environ.clear(), os.environ.update(env)
         finally:
             tempfile.tempdir = old
     print("ok")
