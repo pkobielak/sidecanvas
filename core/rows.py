@@ -133,10 +133,11 @@ def shorten(worker, long):
         long = [(op, key, fits) for op, key, fits in long if wid(str(op[key])) > fits]
         if not long:
             return
-        said = {a.get("i"): a["short"] for a in objects(worker.ask("\n".join(json.dumps({"i": op["id"], "too_long": op[key], "max": int(fits * share)}, ensure_ascii=False)
-                for op, key, fits in long))) if isinstance(a.get("i"), int) and isinstance(a.get("short"), str) and a["short"].strip()}
-        for op, key, _ in long:
-            op[key] = said.get(op["id"], op[key])
+        # numbered by themselves: the label and the note of one call have the same id
+        said = {a.get("i"): a["short"] for a in objects(worker.ask("\n".join(json.dumps({"i": k, "too_long": op[key], "max": int(fits * share)}, ensure_ascii=False)
+                for k, (op, key, fits) in enumerate(long)))) if isinstance(a.get("i"), int) and isinstance(a.get("short"), str) and a["short"].strip()}
+        for k, (op, key, _) in enumerate(long):
+            op[key] = said.get(k, op[key])
 
 
 def render_loop(canvas, events, worker=None):
@@ -355,9 +356,13 @@ def selftest():
             got = rendered("w.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {"t": 3, "kind": "tool-ask", "name": "Read"}, {"t": 3, "kind": "tool-ask", "name": "Other"}, {**post, "t": 4, "id": "a"}], "", "done")
             assert [o for o in got if o["op"] == "wait"] == [{"op": "wait", "id": 2, "t": 3}] and fold(got)[0][0]["calls"][0]["wait"] == 3, got
             # a text that does not fit its line is written again, shorter, before anyone sees it
-            wordy = lambda text: '{"i":2,"short":"it fits"}' if "too_long" in text else '{"i":2,"to":"x","label":"%s"}' % ("word " * 30)
+            wordy = lambda text: '{"i":%d,"short":"it fits"}' % objects(text)[0]["i"] if "too_long" in text else '{"i":2,"to":"x","label":"%s"}' % ("word " * 30)
             got = rendered("l.canvas", [], [ask, {**pre, "t": 2, "id": "a"}], wordy, "draw")
             assert [o["label"] for o in got if o["op"] == "draw"] == ["it fits"], got
+            # a call that started and ended in one batch, with both its texts too long: each gets its own shorter one
+            both = lambda text: "\n".join(json.dumps({"i": o["i"], "short": o["too_long"][:5].strip()}) for o in objects(text)) if "too_long" in text else '{"i":2,"to":"x","label":"%s"} {"i":2,"note":"%s"}' % ("label " * 30, "note " * 30)
+            got = rendered("n.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {**post, "t": 3, "id": "a"}], both, "note")
+            assert [o.get("label", o.get("text")) for o in got if o["op"] in ("draw", "note")] == ["label", "note"], got
             # the model's last message ends the turn and is summed up; without a namer there are turns and no rows
             got = rendered("c.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {"t": 3, "kind": "turn-end", "aborted": False, "text": "done"}], "", "end", namer=None)
             assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "end", "n": 1, "t": 3}], got
