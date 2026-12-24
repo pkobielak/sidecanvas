@@ -42,12 +42,20 @@ def fit(s, n):
 
 
 PR_INFO = {}  # url -> what GitHub last said; filled by pr_loop, never stored in the canvas file
+RUNNING = {"", "PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING"}  # a check that has not ended
+
+
+def checks_of(info):
+    return [str(r.get("conclusion") or r.get("state") or r.get("status") or "").upper() for r in info.get("statusCheckRollup") or [] if isinstance(r, dict)]
 
 
 def pr_loop(canvas):
     while True:
         urls = fold(load(canvas))[4]
         for url in urls:
+            info = PR_INFO.get(url, {})
+            if info.get("state") == "MERGED" and RUNNING.isdisjoint(checks_of(info)):
+                continue  # nothing about it changes any more
             try:
                 out = subprocess.run(["gh", "pr", "view", url, "--json", "number,title,state,isDraft,statusCheckRollup"], capture_output=True, text=True, timeout=20)
                 PR_INFO[url] = json.loads(out.stdout)
@@ -68,10 +76,10 @@ def pr_rows(prs, cols):
             cells.append(("…", 245, "", 250, "asking GitHub…", url))
             continue
         word = "draft" if info.get("isDraft") and info.get("state") == "OPEN" else str(info.get("state", "?")).lower()
-        runs = [str(r.get("conclusion") or r.get("state") or r.get("status") or "").upper() for r in info.get("statusCheckRollup") or [] if isinstance(r, dict)]
+        runs = checks_of(info)
         if any(r in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED") for r in runs):
             check, ccol = "✖ checks", 203
-        elif any(r in ("", "PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING") for r in runs):
+        elif not RUNNING.isdisjoint(runs):
             check, ccol = "◐ checks", 221
         else:
             check, ccol = ("✔ checks" if runs else ""), 78
@@ -414,6 +422,23 @@ def selftest():
     PR_INFO["https://github.com/a/b/pull/7"] = {"number": 7, "title": "T", "state": "OPEN", "isDraft": False, "statusCheckRollup": [{"conclusion": "FAILURE"}]}
     bar = pr_rows(["https://github.com/a/b/pull/7"], 80)
     assert len(bar) == 2 and "#7 T" in bar[1] and "✖ checks" in bar[1] and "open" in bar[1] and pr_rows([], 80) == []
+    # merged with its checks done: nothing changes any more, so GitHub is not asked again
+    me, asked, rounds, kept = sys.modules[__name__], [], [], (subprocess.run, time.sleep, load)
+    says = {"1": {"state": "MERGED", "statusCheckRollup": [{"conclusion": "SUCCESS"}]}, "2": {"state": "MERGED", "statusCheckRollup": [{"status": "IN_PROGRESS"}]}, "3": {"state": "CLOSED"}, "4": {"state": "OPEN"}}
+    me.load = lambda path: [{"op": "pr", "url": f"https://github.com/x/y/pull/{n}"} for n in says]
+    subprocess.run = lambda cmd, **kw: asked.append(cmd[3][-1]) or type("Out", (), {"stdout": json.dumps(says[cmd[3][-1]])})
+
+    def nap(seconds):
+        rounds.append(seconds)
+        if len(rounds) == 2:
+            raise InterruptedError
+    time.sleep = nap
+    try:
+        pr_loop("x.canvas")
+    except InterruptedError:
+        assert asked == ["1", "2", "3", "4", "2", "3", "4"] and rounds == [60, 60], (asked, rounds)
+    finally:
+        subprocess.run, time.sleep, me.load = kept
     long = "https://github.com/some-owner/a-long-repository-name/pull/1234"
     PR_INFO[long] = {"number": 1234, "title": "A much longer pull request title that will not fit in forty columns", "state": "MERGED"}
     plain = [re.sub(r"\x1b\[[0-9;]*m", "", r) for r in pr_rows(["https://github.com/a/b/pull/7", long], 140)[1:]]
