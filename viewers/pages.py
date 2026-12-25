@@ -79,8 +79,10 @@ def cells_of(row):
             sgr = "" if style == "0" else style
             continue
         w = width(ch)
-        if not w and out:  # a mark that belongs to the character before it
-            out[-1] = (out[-1][0], out[-1][1] + ch) + out[-1][2:]
+        if not w and out:  # a mark that belongs to the character before it, and may make it wider
+            at, base, look_, had = out[-1]
+            out[-1] = (at, base + ch, look_, width(base + ch))
+            x += out[-1][3] - had
             continue
         out.append((x, ch, sgr, w))
         x += w
@@ -627,6 +629,14 @@ def selftest():
         s = Stage(); s.cells = g
         still[i] = plain(s.paint(now, ball, 60, 20))
     assert any("│ab│ 🚀" in r for r in still[0])
+    # an icon made of a character and an emoji mark takes two columns: one that glides a column on is not painted beside itself
+    icons = ("🖥️ Shell", "☁️ AWS", "📄 file", "é x")
+    assert [c[-1][0] + c[-1][3] for c in map(cells_of, icons)] == [wid(i) for i in icons]
+    there, here = {}, {}
+    put(there, 0, 11, icons[0], ("a",)), put(here, 0, 10, icons[0], ("a",))
+    s = Stage(); s.cells = {**there, (0, 10): here[0, 10]}
+    row = plain(s.paint(now, [], 40, 1))[0]
+    assert wid(row) == 40 and row.count("🖥") == 1, row
     for i in (0, 1, 0, None, 1):  # globe to page, page to page, back, to the globe, and out again
         g = grid(pages[i], 0, 60, 20, False) if i is not None else None
         st.go(g, now, ball)
