@@ -23,6 +23,7 @@ OFF = "NOT drawn: the canvas is off. Put this content in your text answer instea
 
 class ClaudeCode(hookshape.Harness):
     name = "claude-code"
+    queues = True
     draw_command = r'adapter\.py"? draw'
     extra = {
         "tool_hint": ' (its name ends in __draw; if it is not among your tools, load it with a tool search for "sidecanvas draw")',

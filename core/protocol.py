@@ -19,7 +19,8 @@ Every message except `rules` names its session:
   screen     when the adapter's screen comes up, goes down or changes width
              in:  up, cols (the room a drawing has), pid (optional: the screen counts as up only while that process lives)
   prompt     the human sent a prompt
-             in:  text
+             in:  text, optional queues (this harness reports a prompt when it is sent, also while a turn still runs; the
+                  prompt's own turn then starts when that one is over, unless the running turn takes it in)
              out: context: the CANVAS line for this prompt
   draw       the model called the draw tool
              in:  form, title, art, optional redraw (a drawing's number) and as_is
@@ -47,7 +48,7 @@ object has num, title, form, art (a list of rows) and t. A viewer shows the newe
 Beside the messages an adapter may bring: a namer (see core/rows.py), a way to tell which
 session a draw call belongs to (serve_mcp below), and a shell draw command for a model whose draw tool did not load.
 """
-import json, re, sys, time
+import json, os, re, sys, time
 
 from core import checks, rules, store
 
@@ -61,11 +62,32 @@ def screen(msg):
     return {}
 
 
+def running(canvas):
+    # the events of the turn that runs now, from its prompt on; empty when none does
+    turn = []
+    for ev in store.load(canvas + "-events"):
+        turn = [ev] if ev.get("kind") == "prompt" else [] if ev.get("kind") == "turn-end" else turn and turn + [ev]
+    return [] if len(turn) == 1 and turn[0].get("queued") else turn  # it did nothing yet: the human may have taken it back to edit it
+
+
+def waiting(canvas):
+    # takes the prompts that wait for the running turn to end
+    texts = [o.get("text", "") for o in store.load(canvas + ".queued")]
+    if texts:
+        os.remove(canvas + ".queued")
+    return "\n".join(texts)
+
+
 def prompt(msg):
     canvas = store.canvas_of(msg)
     scr = store.screen(canvas)
     table = bool(scr and scr.get("up")) and checks.had_table(canvas)
-    store.append(canvas + "-events", {"t": time.time(), "kind": "prompt", "text": store.clip(str(msg.get("text") or ""), 2000)})
+    text = store.clip(str(msg.get("text") or ""), 2000)
+    if msg.get("queues") and running(canvas):
+        store.append(canvas + ".queued", {"text": text})
+    else:
+        waiting(canvas)
+        store.append(canvas + "-events", {"t": time.time(), "kind": "prompt", "text": text})
     if scr is None:
         return {}
     return {"context": rules.canvas_line(scr.get("cols")) + (rules.TABLE if table else "") if scr.get("up") else rules.OFF}
@@ -120,6 +142,10 @@ def tool(msg):
         store.append(canvas + "-events", {"t": time.time(), "kind": "tool-end" if end else "tool-start", "id": msg.get("id"), **store.clip(rec, 2000)})
     if not end:
         return {}
+    if os.path.exists(canvas + ".queued"):
+        turn = running(canvas)
+        if {e.get("id") for e in turn if e.get("kind") == "tool-start"} <= {e.get("id") for e in turn if e.get("kind") == "tool-end"}:
+            waiting(canvas)  # between two calls the running turn takes them in
     if msg.get("ok"):
         for url in checks.opened_prs(msg.get("command"), msg.get("name"), msg.get("output")):
             store.append(canvas, {"op": "pr", "url": url, "t": time.time()})
@@ -133,10 +159,13 @@ def turn_end(msg):
     text, aborted = msg.get("text"), bool(msg.get("aborted"))
     store.append(canvas + "-events", {"t": time.time(), "kind": "turn-end", "aborted": aborted, **({} if text is None else {"text": store.clip(str(text), 12000)})})
     scr = store.screen(canvas)
-    if aborted or msg.get("again") or not scr or not scr.get("up"):
-        return {}
-    reason = checks.go_back(canvas, str(text or ""))
-    return {"go_back": reason} if reason else {}
+    reason = None if aborted or msg.get("again") or not scr or not scr.get("up") else checks.go_back(canvas, str(text or ""))
+    if reason:
+        return {"go_back": reason}
+    queued = waiting(canvas)
+    if queued:
+        store.append(canvas + "-events", {"t": time.time(), "kind": "prompt", "text": queued, "queued": True})
+    return {}
 
 
 MESSAGES = {"rules": rules_, "screen": screen, "prompt": prompt, "draw": draw, "tool": tool, "turn-end": turn_end}
@@ -186,7 +215,7 @@ def serve_mcp(session_of, core=handle):
 
 
 def selftest():
-    import contextlib, io, os, tempfile
+    import contextlib, io, tempfile
     from core.checks import clean, has_shape, loose_ends, only_list, opened_prs, stale, unfinished, wid
     from core.rules import FORMS, INSTRUCT, PRESENT
     from core.store import append, clip, load
@@ -271,6 +300,22 @@ def selftest():
             assert handle("draw", None)["text"].startswith("NOT drawn: KeyError") and handle("prompt", None) == {}  # a broken message is answered, never raised
             assert os.path.exists(os.path.join(d, "sidecanvas.log"))  # and logged; here not in the log a real failure is looked for in
             handle("screen", {**s, "up": True, "cols": 100})
+            # a prompt sent while a turn runs waits: the turn goes on, and the prompt's own turn starts when this one is over
+            def turns(name, *steps):
+                q = {"session": name, "dir": d, "adapter": "x"}
+                for step, more in steps:
+                    handle(step, {**q, "queues": True, **more})
+                return [e.get("text") if e["kind"] == "prompt" else "." for e in load(os.path.join(d, name + ".canvas-events")) if e["kind"] in ("prompt", "turn-end")]
+            one, two, three = [("prompt", {"text": x}) for x in ("one", "two", "three")]
+            start, stop = lambda i: ("tool", {"id": i, "phase": "start", "name": "Bash"}), lambda i, **m: ("tool", {"id": i, "phase": "end", "name": "Bash", "ok": True, **m})
+            done, cut = ("turn-end", {"text": "x"}), ("turn-end", {"aborted": True})
+            assert turns("q1", one, start("a"), two) == ["one"]
+            assert turns("q2", one, two, done) == ["one", ".", "two"]
+            assert turns("q3", one, start("a"), two, cut) == ["one", ".", "two"]  # forced: the running turn is cut off
+            assert turns("q4", one, start("a"), two, stop("a"), done, three) == ["one", ".", "three"]  # the running turn took it in between two calls
+            assert turns("q5", one, start("a"), start("b"), two, stop("a"), cut) == ["one", ".", "two"]  # not while another call runs
+            assert turns("q6", one, two, done, three) == ["one", ".", "two", "three"]  # taken back and sent again before it did anything
+            assert turns("q7", one, cut, two) == ["one", ".", "two"] and turns("q8", one, ("prompt", {"text": "two", "queues": False})) == ["one", "two"]
             uid, home = os.getuid, os.environ.get("HOME", "")
             try:  # a temp folder of somebody else, as on Linux: our files are not left where others can put theirs first
                 assert store.private("x") == os.path.join(d, "x")

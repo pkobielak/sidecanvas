@@ -29,6 +29,7 @@ class Harness:
     name = ""             # its folder name
     extra = None          # its own lines in the rules, see core/rules.py
     draw_command = None   # how its shell draw command looks in a command line (a regex), if it has one
+    queues = False        # its prompt hook runs when a prompt is sent, also while a turn still runs, and not again when it starts
     opens_at_prompt = False  # the pane can only be found once a prompt was sent
 
     def pane(self, ev):   # the herdr pane this session runs in, or None
@@ -79,7 +80,7 @@ def run(h, event, ev, core=protocol.handle):
                 if herdr.read_state(pane).get("off") or (scr.get("up") and scr.get("cols")):
                     break
                 time.sleep(0.1)
-        said = core("prompt", {**s, "text": ev.get("prompt")})
+        said = core("prompt", {**s, "text": ev.get("prompt"), "queues": h.queues})
         asked = re.match(SWITCH, str(ev.get("prompt", "")), re.I)
         if asked:
             word = (asked.group(1) or asked.group(2) or "").lower()
