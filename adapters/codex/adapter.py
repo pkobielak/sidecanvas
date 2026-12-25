@@ -52,9 +52,12 @@ class Codex(hookshape.Harness):
         except OSError:
             pane = None
         said = (str(ev.get("prompt") or "").strip().splitlines() or [""])[0][:40]
-        if said and not pane:
-            found = [p for p in herdr.agent_panes("codex", ev.get("cwd")) if herdr.pane_shows(p, said)]
-            if len(found) == 1:  # shortcut: the same prompt sent in two Codex panes of one folder binds neither; ask herdr for a session id per pane when it has one
+        if said:
+            # herdr's Codex integration, if installed, knows the pane, also after the session was resumed in another one
+            found = herdr.session_panes("codex", sid)
+            if len(found) != 1 and not pane:
+                found = [p for p in herdr.agent_panes("codex", ev.get("cwd")) if herdr.pane_shows(p, said)]
+            if len(found) == 1:  # shortcut: without that integration the same prompt sent in two Codex panes of one folder binds neither
                 pane = found[0]
                 with open(note, "w") as f:
                     f.write(pane)
@@ -98,6 +101,7 @@ def selftest():
     # what only this adapter does
     with tempfile.TemporaryDirectory() as d:
         old, tempfile.tempdir = tempfile.tempdir, d
+        reals = herdr.agent_panes, herdr.pane_shows, herdr.session_panes
         keep = {k: os.environ.pop(k, None) for k in ("HERDR_ENV", "HERDR_PANE_ID")}
         os.environ.update(HERDR_ENV="1", HERDR_PANE_ID="wK:p3")  # a daemon started inside some other herdr pane must not bind its sessions there
         try:
@@ -106,12 +110,17 @@ def selftest():
             assert H.pane({"session_id": "abc", "transcript_path": "/u/.codex/sessions/r.jsonl"}) == "w9:p1" and H.pane({"sessionId": "abc"}) == "w9:p1"
             json.dump({"canvas": "/u/s.canvas"}, open(herdr.state_path("w9:p1"), "w"))
             assert H.session_of({"sessionId": "abc"}) == {"session": "s", "dir": "/u", "adapter": "codex"} and H.session_of({"sessionId": "nobody"}) is None
+            herdr.session_panes = lambda agent, sid: {"abc": ["w3:p1"], "both": ["w3:p1", "w4:p1"]}.get(sid, [])
             herdr.agent_panes, herdr.pane_shows = (lambda agent, cwd: ["w2:p1", "w2:p2"]), (lambda pane, text: pane == "w2:p2" and text == "find me")
             assert H.pane({"session_id": "new", "prompt": "find me\nsecond line", "cwd": d}) == "w2:p2" and open(os.path.join(d, "sidecanvas-sid-new")).read() == "w2:p2"
+            # herdr's own Codex integration knows where a session is, also after it was resumed in another pane
+            open(os.path.join(d, "sidecanvas-sid-both"), "w").write("w9:p1")
+            assert H.pane({"session_id": "abc", "prompt": "go on", "cwd": d}) == "w3:p1" == H.pane({"sessionId": "abc"})
+            assert H.pane({"session_id": "both", "prompt": "go on", "cwd": d}) == "w9:p1"  # it cannot tell: as before
             herdr.pane_shows = lambda pane, text: True
             assert H.pane({"session_id": "twins", "prompt": "same prompt", "cwd": d}) is None  # two panes show it: bind neither
         finally:
-            tempfile.tempdir, herdr.agent_panes = old, real
+            tempfile.tempdir, (herdr.agent_panes, herdr.pane_shows, herdr.session_panes) = old, reals
             for k, v in keep.items():
                 os.environ.pop(k, None) if v is None else os.environ.update({k: v})
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:  # a session file: how each command ended

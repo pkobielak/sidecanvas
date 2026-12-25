@@ -6,7 +6,7 @@ agent pane (which session's canvas it shows, the viewer's pane, whether the huma
 
   herdr.py pr <url>    put a pull request on the bottom bar of this pane's canvas by hand
 """
-import json, os, shlex, socket, subprocess, sys, tempfile, time
+import glob, json, os, shlex, socket, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -29,13 +29,21 @@ def own_pane():
     return os.environ.get("HERDR_PANE_ID") if os.environ.get("HERDR_ENV") == "1" else None
 
 
-def agent_panes(agent, cwd):
-    # the panes of one kind of agent in a folder
+def panes_of(agent):
     try:
-        panes = herdr("pane", "list").get("result", {}).get("panes", [])
+        return [p for p in herdr("pane", "list").get("result", {}).get("panes", []) if p.get("agent") == agent]
     except (OSError, subprocess.SubprocessError):  # no herdr here
         return []
-    return [p["pane_id"] for p in panes if cwd and p.get("agent") == agent and os.path.realpath(p.get("cwd") or "") == os.path.realpath(cwd)]
+
+
+def agent_panes(agent, cwd):
+    # the panes of one kind of agent in a folder
+    return [p["pane_id"] for p in panes_of(agent) if cwd and os.path.realpath(p.get("cwd") or "") == os.path.realpath(cwd)]
+
+
+def session_panes(agent, sid):
+    # the panes a session runs in, if herdr's integration for that agent is installed and reports it
+    return [p["pane_id"] for p in panes_of(agent) if (p.get("agent_session") or {}).get("value") == sid]
 
 
 def pane_shows(pane, text):
@@ -91,10 +99,33 @@ def point(canvas):
         f.write(VIEWER)
 
 
+def leave(canvas):
+    # closes a session's canvas pane where it is now; False: it is still there, in a pane we do not know
+    for path in glob.glob(state_path("*")):
+        beside = os.path.basename(path)[len("sidecanvas-"):-len(".json")]
+        state = read_state(beside)
+        if state.get("canvas") == canvas and state.get("pane"):
+            herdr("pane", "close", state["pane"])
+            state["pane"] = None
+            json.dump(state, open(path, "w"))
+    for _ in range(20):  # its viewer says goodbye in the screen record, which must not come after the new one's hello
+        if not up(canvas):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def open_pane(pane, canvas, cwd, adapter):
-    if not pane or up(canvas):
+    if not pane:
         return
     state = read_state(pane)
+    if up(canvas):
+        if state.get("canvas") == canvas:
+            return
+        if not leave(canvas):  # the session was resumed in this pane; its canvas moves along, or at least takes the drawings
+            state.update(canvas=canvas, cwd=cwd, adapter=adapter)
+            json.dump(state, open(state_path(pane), "w"))
+            return
     if up(state.get("canvas")) and state.get("pane"):
         herdr("pane", "close", state["pane"])  # our own pane, still showing this agent pane's earlier session
     state.update(canvas=canvas, cwd=cwd, adapter=adapter)
@@ -144,6 +175,27 @@ def selftest():
             open_pane("w1:p1", cv, d, "x")  # a viewer is up: nothing to open, herdr is not called
             point(cv), point(cv)
             assert open(cv + ".viewer").read() == VIEWER and os.path.exists(VIEWER)
+            # the session is resumed in another pane while its canvas is still open beside the old one: the canvas moves along
+            me, real, calls, closes = sys.modules[__name__], herdr, [], True
+
+            def fake(*args):
+                calls.append(args[1:4:2] if args[1] == "split" else args[1:3])
+                args[1] == "close" and closes and set_screen(cv, False)
+                return {"result": {"pane": {"pane_id": "w2:p9"}}} if args[1] == "split" else {}
+            me.herdr = fake
+            try:
+                json.dump({"canvas": cv, "pane": "w1:p9"}, open(state_path("w1:p1"), "w"))
+                open_pane("w2:p1", cv, d, "x")
+                assert calls == [("close", "w1:p9"), ("split", "w2:p1"), ("run", "w2:p9")], calls
+                assert read_state("w2:p1")["canvas"] == cv and read_state("w2:p1")["pane"] == "w2:p9" and read_state("w1:p1")["pane"] is None
+                calls.clear(), set_screen(cv, True, 96, os.getpid())
+                open_pane("w2:p1", cv, d, "x")
+                assert calls == []  # it is there already
+                closes = False
+                open_pane("w3:p1", cv, d, "x")  # open in a pane that cannot be closed: it stays there, and the drawings go there
+                assert calls == [("close", "w2:p9")] and canvas_of("w3:p1") == cv and up(cv), calls
+            finally:
+                me.herdr = real
             assert switch("w1:p1", "sideways").startswith("CANVAS: nothing changed")
             assert switch("w1:p1", "off").startswith("CANVAS off") and read_state("w1:p1")["off"] is True  # no viewer pane of ours: herdr is not called
             assert switch("w9:p9", "on").startswith("CANVAS: this session is not known")
