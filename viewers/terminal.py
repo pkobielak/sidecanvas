@@ -96,6 +96,16 @@ def pr_rows(prs, cols):
 
 
 
+def with_raw(turns):
+    # a call the namer has not named yet shows its tool and what it acts on; its own words come about a second later
+    for turn in turns:
+        for call in turn["calls"]:
+            if call["draw"] is None and call["tool"]:
+                tool = str(call["tool"]).split("__")[-1]  # mcp__server__tool
+                call["draw"] = {"to": tool, "label": call["hint"] or tool, "color": "grey", "raw": True}
+    return turns
+
+
 def state_of(call, turn, is_last):
     if call["end"] is not None:
         return "ok" if call["ok"] else "fail"
@@ -238,7 +248,7 @@ def draw(turns, lat, model, miss, prs, frame, scroll=0):
         if len(lines) >= room + scroll:
             break
         lines = turn_rows(turn, turn is turns[-1], frame, now, cols) + lines
-    pending = sum(call["draw"] is None for call in turns[-1]["calls"]) if turns else 0
+    pending = sum(bool(call["draw"] and call["draw"].get("raw")) for call in turns[-1]["calls"]) if turns else 0
     if not turns:
         lines.append(c(240, "  waiting for the first prompt…"))
     speed = f"last {lat[-1]:.1f}s · avg {sum(lat) / len(lat):.1f}s · max {max(lat):.1f}s" if lat else "no drawings yet"
@@ -316,6 +326,7 @@ def paint_loop(canvas, screen=False):
                 now_size = 0
             if now_size != size:
                 size, state = now_size, fold(load(canvas))
+                with_raw(state[0])
             if saved:
                 scroll, other = scrolled(fd, scroll, max(1, shutil.get_terminal_size((90, 40)).lines - 4))
                 if other:
@@ -480,6 +491,9 @@ def selftest():
         assert shows(10 ** 6)[1][0] == 1 and shows(10 ** 6)[0] == 200 * high - room  # g: the oldest line on top
     finally:
         me.picture_rows = real
+    raw = with_raw(fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 1, "tool": "Bash", "hint": "npm test"}, {"op": "call", "id": 2, "t": 1, "tool": "Read"}])[0])
+    said = "\n".join(plain(turn_rows(raw[0], True, 0, 3, 80)))
+    assert "npm test" in said and " Bash " in said and said.count("Read") == 2  # not named yet: its tool, and what it acts on if that is known
     late = fold([{"op": "picture", "n": 1, "num": 1, "art": []}, {"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 5}, {"op": "done", "id": 1, "t": 4, "ok": True}])[0][0]
     assert len(late["pictures"]) == 1 and late["calls"][0]["end"] == 5  # a drawing waits for its turn; a result recorded first does not end before its call
     print("ok")

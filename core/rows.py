@@ -154,21 +154,67 @@ def render_loop(canvas, events, worker=None):
     finished = {o.get("id") for o in done_ops if o.get("op") == "done"}
     calls = {o["tid"]: o["id"] for o in done_ops if o.get("op") == "call" and o.get("tid") and o.get("id") not in finished}  # still running when it stopped
     names = {o["id"]: o.get("tool") for o in done_ops if o.get("op") == "call"}
-    turn_of, early, buf, asks = {}, {}, b"", []
+    turn_of, early, buf = {}, {}, b""
     systems = {o["id"]: o.get("to") for o in done_ops if o.get("op") == "draw"}  # the name beside a note takes room from it
-    worker and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
+    # The namer thinks for seconds, so it has a thread of its own: what happens meanwhile is written at once. The mark says that
+    # everything up to it is written and named, so it only comes when nothing is left to ask.
+    asks, mark, lock = [], {"op": "pos"}, threading.Lock()
+
+    def name():
+        worker and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
+        tried = missed = 0
+        while True:
+            batch = asks[:BATCH]  # a backlog goes to the namer in parts it can answer in time
+            if not batch:
+                time.sleep(0.05)
+                continue
+            drawn, t0 = [], time.time()
+            reply = worker.ask("\n".join(json.dumps(a, ensure_ascii=False) for a in batch)) if worker else ""
+            answers = [a for a in objects(reply) if isinstance(a.get("i"), int)]  # model output is untrusted: an answer has to name its event
+            for a in answers:
+                i = a.get("i")
+                if "title" in a and i in turn_of:
+                    drawn.append({"op": "title", "n": turn_of[i], "text": a["title"]})
+                if "summary" in a and i in turn_of:
+                    drawn.append({"op": "summary", "n": turn_of[i], "text": a["summary"]})
+                if "to" in a:
+                    drawn.append({"op": "draw", "id": i, "to": a["to"], "color": a.get("color"), "label": a.get("label", "")})
+                    systems[i] = a["to"]
+                elif "chain" in a:
+                    drawn.append({"op": "chain", "id": i, "nodes": a["chain"], "at": a.get("at", 0)})
+                elif a.get("note"):
+                    drawn.append({"op": "note", "id": i, "text": a["note"]})
+            long = [(o, key, fits) for o in drawn for key, fits in ([("label", room(canvas))] if o["op"] == "draw" else [("text", room(canvas, systems.get(o["id"], "")))] if o["op"] == "note" else [])
+                    if wid(str(o[key])) > fits]
+            if long:
+                held = [o for o, *_ in long]
+                append(canvas, *[o for o in drawn if o not in held])  # the others need not wait
+                shorten(worker, long)
+                drawn = held
+            # a missing note is fine (a call and its result may share one answer); anything else unanswered is a miss
+            left_out = {a["i"] for a in batch if "result" not in a} - {a.get("i") for a in answers if not a.keys() <= {"i", "note"}}
+            tried, missed = tried + len(batch), missed + len(left_out)
+            stats = {"s": round(time.time() - t0, 2), "k": tried, "model": worker.model if worker else MODEL}
+            if left_out:  # keep the evidence: this is what model evaluation looks at
+                stats["raw"] = clip(reply, 400)
+            with lock:
+                del asks[:len(batch)]
+                append(canvas, *drawn, *([] if asks else [{**mark, **stats, **({"miss": missed} if missed else {})}]))
+                if not asks:
+                    tried = missed = 0
+    threading.Thread(target=name, daemon=True).start()
     open(events, "ab").close()
     with open(events, "rb") as f:
         f.seek(pos)
         while True:
             chunk = f.read()
-            if not chunk and not asks:
+            if not chunk:
                 time.sleep(0.05)
                 continue
             buf += chunk
             *lines, buf = buf.split(b"\n")
             pos += sum(len(line) + 1 for line in lines)
-            facts = []
+            facts, new = [], []
             while lines:
                 line = lines.pop(0)
                 try:
@@ -180,7 +226,7 @@ def render_loop(canvas, events, worker=None):
                     n, turn = n + 1, turn + 1
                     turn_of[n] = turn
                     facts.append({"op": "turn", "n": turn, "t": t})
-                    asks.append({"i": n, "prompt": clip(str(ev.get("text", "")), 500)})
+                    new.append({"i": n, "prompt": clip(str(ev.get("text", "")), 500)})
                 elif kind in ("tool-start", "tool-end", "tool-ask") and not worker:
                     continue  # nobody to name rows: the canvas shows drawings only
                 elif kind == "tool-start":
@@ -189,7 +235,7 @@ def render_loop(canvas, events, worker=None):
                     turn_of[n] = turn
                     names[n] = clip(str(ev.get("name") or ""), 40)
                     facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": names[n], "hint": hint(ev.get("input"))})
-                    asks.append({"i": n, "tool": ev.get("name"), "input": clip(ev.get("input"), 3000 if ev.get("long") else 300), "max": int(room(canvas) * 0.85)})
+                    new.append({"i": n, "tool": ev.get("name"), "input": clip(ev.get("input"), 3000 if ev.get("long") else 300), "max": int(room(canvas) * 0.85)})
                     if tid in early:
                         lines.insert(0, early.pop(tid))
                 elif kind == "tool-ask":
@@ -203,53 +249,22 @@ def render_loop(canvas, events, worker=None):
                         continue
                     i, ok = calls.pop(tid), bool(ev.get("ok"))
                     facts.append({"op": "done", "id": i, "t": t, "ok": ok})
-                    asks.append({"i": i, "ok": ok, "result": clip(json.dumps(ev.get("output"), ensure_ascii=False), 300), "max": int(room(canvas, systems.get(i, "x" * 16)) * 0.85)})
+                    new.append({"i": i, "ok": ok, "result": clip(json.dumps(ev.get("output"), ensure_ascii=False), 300), "max": int(room(canvas, systems.get(i, "x" * 16)) * 0.85)})
                 elif kind == "turn-end" and "text" in ev:  # the model's last message, or the error a turn ended on
                     n, ended = n + 1, turn
                     turn_of[n] = turn
                     facts.append({"op": "end", "n": turn, "t": t})
-                    asks.append({"i": n, "stop": clip(str(ev.get("text", "")), 2000)})
+                    new.append({"i": n, "stop": clip(str(ev.get("text", "")), 2000)})
                 elif kind == "turn-end" and ended < turn:
                     # no answer came (an interrupt gives none) and the agent sits idle or is gone: the turn is over all the same
                     ended = turn
                     facts.append({"op": "end", "n": turn, "t": t})
             facts = [fact for fact in facts if fact not in redo]
-            if facts:
-                append(canvas, *facts)  # timing facts go in at once; everything you read comes from the agent below
-            asks, later = asks[:BATCH], asks[BATCH:]  # a backlog goes to the namer in parts it can answer in time
-            drawn, t0, reply, answers = [], time.time(), "", []
-            if asks:
-                reply = worker.ask("\n".join(json.dumps(a, ensure_ascii=False) for a in asks)) if worker else ""
-                answers = [a for a in objects(reply) if isinstance(a.get("i"), int)]  # model output is untrusted: an answer has to name its event
-                for a in answers:
-                    i = a.get("i")
-                    if "title" in a and i in turn_of:
-                        drawn.append({"op": "title", "n": turn_of[i], "text": a["title"]})
-                    if "summary" in a and i in turn_of:
-                        drawn.append({"op": "summary", "n": turn_of[i], "text": a["summary"]})
-                    if "to" in a:
-                        drawn.append({"op": "draw", "id": i, "to": a["to"], "color": a.get("color"), "label": a.get("label", "")})
-                        systems[i] = a["to"]
-                    elif "chain" in a:
-                        drawn.append({"op": "chain", "id": i, "nodes": a["chain"], "at": a.get("at", 0)})
-                    elif a.get("note"):
-                        drawn.append({"op": "note", "id": i, "text": a["note"]})
-            long = [(o, key, fits) for o in drawn for key, fits in ([("label", room(canvas))] if o["op"] == "draw" else [("text", room(canvas, systems.get(o["id"], "")))] if o["op"] == "note" else [])
-                    if wid(str(o[key])) > fits]
-            if long:
-                held = [o for o, *_ in long]
-                append(canvas, *[o for o in drawn if o not in held])  # the others need not wait
-                shorten(worker, long)
-                drawn = held
-            mark = {"op": "pos", "off": pos, "i": n}
-            if asks:
-                mark.update(s=round(time.time() - t0, 2), k=len(asks), model=worker.model if worker else MODEL)
-                # a missing note is fine (a call and its result may share one answer); anything else unanswered is a miss
-                missed = {a["i"] for a in asks if "result" not in a} - {a.get("i") for a in answers if not a.keys() <= {"i", "note"}}
-                if missed:  # keep the evidence: this is what model evaluation looks at
-                    mark.update(miss=len(missed), raw=clip(reply, 400))
-            append(canvas, *drawn, *([] if later else [mark]))  # the mark says that everything up to it is named
-            asks = later
+            with lock:
+                append(canvas, *facts)  # what happened goes in at once; everything you read comes from the namer
+                asks += new
+                mark.update(off=pos, i=n)
+                asks or append(canvas, mark)
 
 
 def fold(ops):
@@ -369,6 +384,19 @@ def selftest():
             name_all = lambda text: sizes.append(len(objects(text))) or "\n".join(json.dumps({"i": o["i"], "to": "x", "label": "y"}) for o in objects(text) if "tool" in o)
             got = rendered("o.canvas", [], [ask] + [{**pre, "t": 2, "id": str(k)} for k in range(100)], name_all, "pos")
             assert max(sizes) <= BATCH and sum(o["op"] == "draw" for o in got) == 100 and [o["op"] for o in got[:101]] == ["turn"] + ["call"] * 100, sizes
+            # a call that starts while the namer still thinks about another one is written down at once
+            path, thinking, go_on = os.path.join(d, "t.canvas"), threading.Event(), threading.Event()
+            Worker.ask = lambda self, text: "tool" in text and (thinking.set(), go_on.wait(5)) and '{"i":2,"to":"x","label":"y"}' or ""
+            append(path + "-events", ask, {**pre, "t": 2, "id": "a"})
+            threading.Thread(target=render_loop, args=(path, path + "-events", Worker(None)), daemon=True).start()
+            assert thinking.wait(5)
+            append(path + "-events", {**pre, "t": 3, "id": "b"})
+            time.sleep(0.4)
+            assert [o["op"] for o in load(path)] == ["turn", "call", "call"], load(path)
+            go_on.set()
+            time.sleep(0.4)
+            got = [o["op"] for o in load(path)]
+            assert got[3] == "draw" and got[-1] == "pos" and got.count("pos") == 1, got  # the mark comes when everything up to it is named
             # the model's last message ends the turn and is summed up; without a namer there are turns and no rows
             got = rendered("c.canvas", [], [ask, {**pre, "t": 2, "id": "a"}, {"t": 3, "kind": "turn-end", "aborted": False, "text": "done"}], "", "end", namer=None)
             assert got == [{"op": "turn", "n": 1, "t": 1}, {"op": "end", "n": 1, "t": 3}], got

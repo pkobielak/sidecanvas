@@ -98,7 +98,7 @@ def pic_rows(pic, frame, cols, moving):
 def turns_of(ops, turns=None):
     # fold() moves a drawing that is sent again to the newest turn; here that turn gets a copy, and an old page stays as it was.
     # On a page the drawings go by number: those that travel along are on top, new ones come below.
-    turns, sent = fold(ops)[0] if turns is None else turns, {}
+    turns, sent = T.with_raw(fold(ops)[0] if turns is None else turns), {}
     for o in ops:
         if isinstance(o, dict) and o.get("op") == "picture":
             sent.setdefault(o.get("n"), {})[o.get("num", o.get("id"))] = o
@@ -172,7 +172,7 @@ def system(call):
     return T.clean(call["draw"].get("to", "?"), 28), T.COLORS.get(str(call["draw"].get("color")), 250)
 
 
-def named_of(turn):  # a turn's tool calls that have a name, with their place in the turn, the newest first
+def named_of(turn):  # the tool calls of a turn to show, with their place in the turn, the newest first
     return [(i, call) for i, call in enumerate(turn["calls"]) if call["draw"]][::-1]
 
 
@@ -219,6 +219,8 @@ def moons_of(turn, now, cols, size, phase):
     # the systems of a turn, each at its seat around the lantern: [(x, y, name, colour, its newest call)], from the lantern's middle
     seats, order = {}, []
     for _, call in named_of(turn)[::-1]:
+        if call["draw"].get("raw"):  # which system it reaches is not known yet
+            continue
         to, tone = system(call)
         if to not in order:
             order.append(to)
@@ -319,11 +321,12 @@ class Stage:
                         seen[y + round((k[0] - y) * p), x + round((k[1] - x) * p)] = self.cells[k]
         return seen
 
-    def go(self, cells, now, ball, pace=1, way=0, spring=None):
+    def go(self, cells, now, ball, pace=1, way=0, spring=None, at_once=()):
         # pace: how long the flight takes, 1 for a drawing taking shape, less for a turned page
         # way: 1 to the next page, -1 to the one before: a sweep across the pane, in place of the swirl a drawing forms with
         # spring: points that new things come out of; what goes then turns to dust, and what changed forms anew on the spot;
         # there a new colour alone is no change: the words of a tool call stay readable when it ends
+        # at_once: what is there without a flight, by the first part of its identity
         t, rnd = now - self.start, random.Random()
         seen = self.visible(t)
         points = lambda some, n: [(x * 2 + rnd.random() * 2 * c[2], y * 4 + rnd.random() * 4, hue(c[1]), None, (y, x))
@@ -379,6 +382,7 @@ class Stage:
                 leaves[s[4]] = min(delay, leaves.get(s[4], 9))
             if d[4] is not None:
                 shown[d[4]] = max(delay + dur, shown.get(d[4], 0))
+        shown.update((k, 0) for k, c in (cells or {}).items() if c[3][0] in at_once)
         self.old, self.cells, self.flights, self.shown, self.leaves = seen, cells, flights, shown, leaves
         self.slides, self.glide = slides, 1.6 * pace if slides else 0
         self.start, self.end = now, max([f[2] + f[3] for f in flights] + [self.glide])
@@ -567,12 +571,13 @@ def paint_loop(canvas, screen=False):
             sparks = orbit(turn, phase, now, cols, middle, radius * 4, near) if turn and near > 0.05 and not reading else []
             if reading and hang:
                 sparks = string(shown_now * 2 - 1, phase, cols, middle, radius * 4, round(top), alarm)
-            state = (turn["n"], skip, reading, near > 0.8, tuple((i, T.state_of(c, turn, live), str(c["note"]), str(c.get("wait"))) for i, c in named_of(turn)[skip:skip + count])) if hang else ()
+            state = (turn["n"], skip, reading, near > 0.8, tuple((i, T.state_of(c, turn, live), str(c["note"]), str(c.get("wait")), c["draw"].get("raw")) for i, c in named_of(turn)[skip:skip + count])) if hang else ()
             scrolled = bool(state and hung and hung[0] and state[0] == hung[0][0] and state[1] != hung[0][1])
             if (state, bool(fresh)) != hung:
                 lift = round(top) * 4
                 spring = [(x, y - lift, col, None, None) for x, y, col in random.sample(ball, 300)] if ball else [(random.random() * cols * 2, 12, 240, None, None) for _ in range(200)]
-                calls.go(hang, now, [], 0.15 if scrolled else 0.45, 0, spring)
+                raw = {(turn["n"], i) for i, c in named_of(turn) if c["draw"].get("raw")} if hang else ()  # its name comes in a second: no time to form
+                calls.go(hang, now, [], 0.15 if scrolled else 0.45, 0, spring, raw)
                 hung = (state, bool(fresh))
             calls.cells = hang
             if want != key:
@@ -666,6 +671,15 @@ def selftest():
     text = lambda t, stage, top: "\n".join(re.sub("[\u2800-\u28ff]", " ", r) for r in plain(Stage().paint(t, [], 80, 24, stage, top)))
     said = text(up + 3, log, 4)
     assert said.index("Doing thing 3") < said.index("Doing thing 2") < said.index("✖ it broke") < said.index("Doing thing 1") and "⚙️ Tool 3   4.0s" in said, said
+    fresh = turns_of(work + [{"op": "call", "id": 4, "t": 4, "tool": "mcp__my_server__run-tests", "hint": "npm test"}, {"op": "call", "id": 5, "t": 4, "tool": "TodoWrite"}, {"op": "chain", "id": 5, "nodes": ["a"], "at": 0}])[0]
+    said = "".join(c[0] for _, c in sorted(captions(fresh, 1, 5, 80).items()))
+    assert said == "npmtest" + "run-tests1.0s", said  # a call without a name yet shows its tool and what it acts on
+    now_, then = Stage(), Stage()
+    for s, first in ((now_, {(1, 3)}), (then, ())):
+        s.cells = {}
+        s.go(captions(fresh, 2, 5, 80), up, [], 0.45, 0, [(60, -20, 80, None, None)] * 50, first)
+    assert "npm test" in text(up + 0.02, now_, 4) and "Doing thing 3" not in text(up + 0.02, now_, 4) and "npm test" not in text(up + 0.02, then, 4)  # it is there at once, the rest forms
+    assert len(moons_of(fresh, 5, 80, 30, 0)) == 3  # but it has no moon before it is known which system it reaches
     ended = turns_of(work + [{"op": "done", "id": 3, "t": 3, "ok": True}])[0]
     log.go(captions(ended, 3, 5, 80), up + 3.5, [], 0.45, 0, [])
     assert "Doing thing 3" in text(up + 3.7, log, 4) and "✔" not in text(up + 3.55, log, 4).split("Doing thing 2")[0]  # its words stay, its outcome forms
