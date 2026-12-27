@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 out=$(mktemp -d) || exit 1
 trap 'rm -rf "$out"' EXIT
-for check in "python3 canvas.py" "python3 core/rows.py" "python3 viewers/terminal.py" "python3 viewers/pages.py" "python3 viewers/herdr.py" "python3 adapters/claude-code/adapter.py" "python3 adapters/codex/adapter.py" "bun adapters/amp/plugin.ts"; do
+for check in "python3 canvas.py" "python3 core/rows.py" "python3 viewers/terminal.py" "python3 viewers/pages.py" "python3 viewers/herdr.py" "python3 adapters/claude-code/adapter.py" "python3 adapters/codex/adapter.py" "bun adapters/amp/plugin.ts" "bun adapters/opencode/server.ts" "python3 adapters/opencode/namer.py"; do
 	(
 		if said=$($check selftest 2>&1); then printf '%-42s ok\n' "$check"; else printf '%-42s FAILED\n%s\n' "$check" "$said" | tee "$out/failed"; fi
 	) &

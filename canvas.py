@@ -8,7 +8,7 @@ The contract (rules, screen, prompt, draw, tool, turn-end) is written at the top
 
   core/       the canvas itself; knows no harness and no screen
   viewers/    what shows a session's canvas: a terminal pane (with herdr), a web page
-  adapters/   one folder per harness with its screen: claude-code, codex, amp
+  adapters/   one folder per harness with its screen: claude-code, codex, amp, opencode
   tests/      one scripted session every adapter must translate the same way; tests/run checks everything
 """
 import json, os, sys

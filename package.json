@@ -1,0 +1,12 @@
+{
+  "name": "sidecanvas",
+  "version": "0.1.0",
+  "description": "A canvas beside every session, where the agent draws its answers. This file is for opencode, which installs the repository as a package.",
+  "license": "MIT",
+  "repository": "github:pkobielak/sidecanvas",
+  "type": "module",
+  "exports": {
+    "./server": "./adapters/opencode/server.ts",
+    "./tui": "./adapters/opencode/tui.ts"
+  }
+}
