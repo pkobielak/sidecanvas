@@ -113,12 +113,43 @@ def objects(text):
             i += 1
 
 
-def hint(given):
-    # what a call acts on, for a viewer that shows the call before it is named: the first plain value of its input
-    for v in given.values() if isinstance(given, dict) else [given]:
-        if isinstance(v, (str, int, float)) and not isinstance(v, bool) and str(v).strip():
-            return clip(" ".join(str(v).split()), 80)
-    return ""
+# the first word of a shell command that says which system it reaches
+SHELL = (
+    (r"(\w+ )?\S*(pytest|jest|vitest|playwright)|\S+ (run |-m )*(test|unittest|pytest)\b|\S+ (\S*/)?tests?[/_.]\S*", "🧪 Tests", "green"),
+    (r"gh", "🐙 GitHub", "purple"), (r"git", "🐙 Git", "purple"),
+    (r"npm|npx|pnpm|yarn|bun|pip3?|uv|cargo|brew|make|go|tsc", "📦 Build", "green"),
+    (r"curl|wget|ssh|scp", "🌐 Web", "cyan"), (r"psql|sqlite3|mysql|redis-cli", "💾 Database", "yellow"),
+    (r"docker|kubectl|aws|gcloud|az|terraform|vercel|wrangler|fly", "📡 Cloud", "orange"),
+)
+
+
+def words(text, most, room=999):
+    # the first words of a text, whole ones only
+    text = " ".join(re.sub(r"[`*#]+", "", str(text)).split())
+    out = " ".join(text.split(" ")[:most])
+    if len(out) > room:
+        out = out[:room].rsplit(" ", 1)[0] if " " in out[:room] else out[:room]
+    return out if out == text else out[:max(1, room - 1)].rstrip(" ,.;:") + "…"
+
+
+def reached(tool, given):
+    # what a call reaches, by rule: (name, colour). Known at once, so a viewer can show the call before the namer has put it in words
+    given, name = given if isinstance(given, dict) else {}, str(tool or "tool").split("__")[-1]  # mcp__server__tool
+    of, low = lambda *keys: next((str(given[k]) for k in keys if given.get(k)), ""), name.lower()
+    if low in ("shell", "bash", "shell_command", "exec_command"):
+        line = re.sub(r"^(cd \S+ *(&&|;) *|\w+=\S* +)+", "", " ".join(of("command", "cmd").split()))
+        parts = re.split(r" *(?:&&|\|\||;|\|) *", line.split("<<")[0])  # what follows << is text, not commands
+        return next(((to, color) for found, to, color in SHELL if any(re.match(rf"(?:{found})(?!\S)", part) for part in parts)), ("💻 Shell", "grey"))
+    if low in ("read", "edit", "write", "patch", "apply_patch", "multiedit", "notebookedit", "edit_file", "create_file"):
+        folder = os.path.basename(os.path.dirname(of("path", "filePath", "file_path", "notebook_path", "file")))
+        return "📄 " + (words(folder, 3, 24) or "Files"), "blue"
+    if low in ("grep", "glob"):
+        return "🔎 Search", "blue"
+    if low in ("webfetch", "websearch"):
+        return "🌐 Web", "cyan"
+    if low in ("subagent", "agent", "task"):
+        return "🤖 Subagent", "pink"
+    return "🔧 " + words(name.replace("_", " "), 3, 24), "white"
 
 
 def room(canvas, to=None):
@@ -234,7 +265,7 @@ def render_loop(canvas, events, worker=None):
                     calls[tid] = n
                     turn_of[n] = turn
                     names[n] = clip(str(ev.get("name") or ""), 40)
-                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": names[n], "hint": hint(ev.get("input"))})
+                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": names[n], **dict(zip(("to", "color"), reached(names[n], ev.get("input"))))})
                     new.append({"i": n, "tool": ev.get("name"), "input": clip(ev.get("input"), 3000 if ev.get("long") else 300), "max": int(room(canvas) * 0.85)})
                     if tid in early:
                         lines.insert(0, early.pop(tid))
@@ -281,7 +312,7 @@ def fold(ops):
                 new(o["n"], o["t"])
             elif op == "call":
                 turn = turns[-1] if turns else new()
-                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "hint": o.get("hint")}
+                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "kind": (o["to"], o.get("color")) if o.get("to") else reached(o.get("tool"), None)}
                 home[o["id"]] = turn
                 turn["calls"].append(calls[o["id"]])
             elif op == "done":
@@ -340,6 +371,8 @@ def feed(canvas, adapter=None):
 def selftest():
     import io
     assert objects('```json\n{"i": 1,\n "title": "a"}\n``` and {"i":2,"note":"x"} {broken') == [{"i": 1, "title": "a"}, {"i": 2, "note": "x"}]
+    assert reached("Bash", {"command": "cd /x && npm test"}) == ("🧪 Tests", "green") and reached("Bash", {"command": "secret --key x"}) == ("💻 Shell", "grey")
+    assert reached("Edit", {"file_path": "a.py"})[0] == "📄 Files" and reached("mcp__srv__run_it", {"q": "raw"})[0] == "🔧 run it" and reached(None, None)[0] == "🔧 tool"
     real = (Worker.start, Worker.ask)
     with tempfile.TemporaryDirectory() as d:
         try:
@@ -354,8 +387,8 @@ def selftest():
                     time.sleep(0.02)
                 return [o for o in load(path) if o.get("op") != "pos"]
 
-            pre, post = {"kind": "tool-start", "name": "Read", "input": {"n": True, "path": " a\n file "}}, {"kind": "tool-end", "ok": True}
-            called = {"op": "call", "tool": "Read", "hint": "a file"}  # what a viewer can show of a call before it has a name
+            pre, post = {"kind": "tool-start", "name": "Read", "input": {"n": True, "path": "/a/proj/file"}}, {"kind": "tool-end", "ok": True}
+            called = {"op": "call", "tool": "Read", "to": "📄 proj", "color": "blue"}  # what a viewer can show of a call before it has a name
             idle, ask = {"kind": "turn-end", "aborted": True}, {"t": 1, "kind": "prompt"}
             got = rendered("a.canvas", [], [ask, {**post, "t": 2, "id": "a"}, {**pre, "t": 2, "id": "a"}, {**idle, "t": 3}, {**idle, "t": 4}],
                            '{"i":[1],"title":"no"} {"i":1,"title":"T"}', "title")

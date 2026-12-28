@@ -194,7 +194,7 @@ def captions(turn, count, now, cols):
         (state, words, tone), (to, hue_), label = outcome(call, turn, True, now), system(call), T.fit(call["draw"].get("label", ""), cols - 4)
         if k:
             tone, hue_ = 131 if state == "fail" else (0, 243, 240, 238)[k], (0, 243, 240, 238)[k]
-        put(out, 3 * k, (cols,), T.c((255, 247, 243, 240)[k], label, bold=not k), ((turn["n"], i), "label"))
+        put(out, 3 * k, (cols,), T.c(T.bone(call, now, (255, 247, 243, 240)[k]), label, bold=not k), ((turn["n"], i), "label"))
         put(out, 3 * k + 1, (cols,), T.c(hue_, to) + "   " + T.c(tone, T.fit(words, cols - wid(to) - 7), bold=state == "fail" and not k), ((turn["n"], i), "more"))
     return out
 
@@ -205,7 +205,7 @@ def beads(turn, count, skip, now, cols, last):
     for k, (i, call) in enumerate(named_of(turn)[skip:skip + count]):
         (state, words, tone), (to, hue_) = outcome(call, turn, last, now), system(call)
         put(out, 2 * k, 3, T.c(203 if state == "fail" else hue_, "●"), ((turn["n"], i), "bead"))
-        put(out, 2 * k, 6, T.c(252, T.fit(call["draw"].get("label", ""), cols - 7)), ((turn["n"], i), "label"))
+        put(out, 2 * k, 6, T.c(T.bone(call, now, 252), T.fit(call["draw"].get("label", ""), cols - 7)), ((turn["n"], i), "label"))
         put(out, 2 * k + 1, 6, T.c(hue_, to) + "   " + T.c(tone, T.fit(words, cols - wid(to) - 10)), ((turn["n"], i), "more"))
     return out
 
@@ -678,14 +678,14 @@ def selftest():
     text = lambda t, stage, top: "\n".join(re.sub("[\u2800-\u28ff]", " ", r) for r in plain(Stage().paint(t, [], 80, 24, stage, top)))
     said = text(up + 3, log, 4)
     assert said.index("Doing thing 3") < said.index("Doing thing 2") < said.index("✖ it broke") < said.index("Doing thing 1") and "⚙️ Tool 3   4.0s" in said, said
-    fresh = turns_of(work + [{"op": "call", "id": 4, "t": 4, "tool": "mcp__my_server__run-tests", "hint": "npm test"}, {"op": "call", "id": 5, "t": 4, "tool": "TodoWrite"}, {"op": "chain", "id": 5, "nodes": ["a"], "at": 0}])[0]
+    fresh = turns_of(work + [{"op": "call", "id": 4, "t": 4, "tool": "mcp__my_server__run-tests", "to": "🔧 run-tests", "color": "white"}, {"op": "call", "id": 5, "t": 4, "tool": "TodoWrite"}, {"op": "chain", "id": 5, "nodes": ["a"], "at": 0}])[0]
     said = "".join(c[0] for _, c in sorted(captions(fresh, 1, 5, 80).items()))
-    assert said == "npmtest" + "run-tests1.0s", said  # a call without a name yet shows its tool and what it acts on
+    assert re.fullmatch("▒+🔧run-tests1.0s", said), said  # a call without a name yet shows what it reaches, and a bar for its words
     now_, then = Stage(), Stage()
     for s, first in ((now_, {(1, 3)}), (then, ())):
         s.cells = {}
         s.go(captions(fresh, 2, 5, 80), up, [], 0.45, 0, [(60, -20, 80, None, None)] * 50, first)
-    assert "npm test" in text(up + 0.02, now_, 4) and "Doing thing 3" not in text(up + 0.02, now_, 4) and "npm test" not in text(up + 0.02, then, 4)  # it is there at once, the rest forms
+    assert "▒▒▒" in text(up + 0.02, now_, 4) and "Doing thing 3" not in text(up + 0.02, now_, 4) and "▒▒▒" not in text(up + 0.02, then, 4)  # it is there at once, the rest forms
     assert len(moons_of(fresh, 5, 80, 30, 0)) == 3  # but it has no moon before it is known which system it reaches
     ended = turns_of(work + [{"op": "done", "id": 3, "t": 3, "ok": True}])[0]
     log.go(captions(ended, 3, 5, 80), up + 3.5, [], 0.45, 0, [])

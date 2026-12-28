@@ -9,19 +9,16 @@ session. A model that still refuses falls back to plain(), which names the rows 
 """
 import atexit, json, os, re, signal, subprocess, sys, time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from core.rows import reached, words
+
 MODEL = os.environ.get("CANVAS_OPENCODE_MODEL", "")  # as provider/model; adapters/opencode/tui.ts picks one
 CWD = os.environ.get("CANVAS_OPENCODE_CWD", "")  # the session's folder; the helper session lives in its project
 KEPT = 6
+BUDGET = 20  # seconds for one answer: core/rows.py kills this process after 30, and then nobody removes the helper session
+PAUSE = 60  # seconds without a request after the model said its usage limit is reached
 NO_TOOLS = "\n\nDo not call tools. Answer with the JSON lines only."
 
-# the first word of a shell command that says which system it reaches
-SHELL = (
-    (r"(\w+ )?\S*(pytest|jest|vitest|playwright)|\S+ (run |-m )*(test|unittest|pytest)\b|\S+ (\S*/)?tests?[/_.]\S*", "🧪 Tests", "green"),
-    (r"gh", "🐙 GitHub", "purple"), (r"git", "🐙 Git", "purple"),
-    (r"npm|npx|pnpm|yarn|bun|pip3?|uv|cargo|brew|make|go|tsc", "📦 Build", "green"),
-    (r"curl|wget|ssh|scp", "🌐 Web", "cyan"), (r"psql|sqlite3|mysql|redis-cli", "💾 Database", "yellow"),
-    (r"docker|kubectl|aws|gcloud|az|terraform|vercel|wrangler|fly", "📡 Cloud", "orange"),
-)
 
 
 def command(prompt):
@@ -40,8 +37,11 @@ def api(method, path, data=None, tries=1):
         cmd += ["--data", json.dumps(data)]
     for _ in range(tries):
         # shortcut: asks opencode's background service, also from a TUI started with --standalone or --server
+        left = 4 if method == "DELETE" else UNTIL - time.time()
+        if left <= 0:
+            return {}
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, cwd=CWD or None)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=left, cwd=CWD or None)
         except (OSError, subprocess.SubprocessError):
             return {}
         if "ModelNotFoundError" not in r.stdout:
@@ -54,6 +54,8 @@ def api(method, path, data=None, tries=1):
         return {}
 
 
+UNTIL = 0  # when the answer in progress is given up
+QUIET = 0  # when a model that reached its usage limit is asked again
 SESSION = None  # the helper session in flight, removed after each request and when this process ends
 
 
@@ -65,24 +67,32 @@ def helper():
         body["model"] = {"providerID": provider, "id": model}
     if CWD:
         body["location"] = {"directory": CWD}
-    made = api("POST", "/api/session", body, tries=5)
-    data = made.get("data")
-    sid = data.get("id") if isinstance(data, dict) else None
-    if not isinstance(sid, str) or not sid:
-        return None
+    # a stop that comes meanwhile waits until the new session's id is known, or it could not be removed
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+    try:
+        data = api("POST", "/api/session", body, tries=5).get("data")
+        sid = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(sid, str) or not sid:
+            return None
+        SESSION = sid
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
     api("PATCH", f"/api/session/{sid}", {"archived": True})
-    SESSION = sid
     return sid
 
 
 def remove():
     global SESSION
-    sid, SESSION = SESSION, None
-    if sid:
-        api("DELETE", f"/api/session/{sid}")
+    if SESSION:
+        api("DELETE", f"/api/session/{SESSION}")
+        SESSION = None  # only now: a stop in the middle of it removes it again
 
 
 def generate(prompt):
+    global UNTIL, QUIET
+    if time.time() < QUIET:
+        return ""
+    UNTIL = time.time() + BUDGET
     for _ in range(2):  # a helper session the server forgot is made once more
         sid = helper()
         if not sid:
@@ -93,6 +103,8 @@ def generate(prompt):
             text = data.get("text") if isinstance(data, dict) else ""
             if isinstance(text, str) and text:
                 return text
+            if reply.get("reason") == "rate_limit" or "usage limit" in str(reply.get("message")):
+                QUIET = time.time() + PAUSE
             if reply.get("_tag") != "SessionNotFoundError":
                 return ""
         finally:
@@ -100,36 +112,25 @@ def generate(prompt):
     return ""
 
 
-def words(text, most, room=999):
-    # the first words of a text, whole ones only
-    text = " ".join(re.sub(r"[`*#]+", "", str(text)).split())
-    out = " ".join(text.split(" ")[:most])
-    if len(out) > room:
-        out = out[:room].rsplit(" ", 1)[0] if " " in out[:room] else out[:room]
-    return out if out == text else out[:max(1, room - 1)].rstrip(" ,.;:") + "…"
-
-
 def row(tool, given):
     # what a call reaches and what it does there
     given = given if isinstance(given, dict) else {}
     of = lambda *keys: next((str(given[k]) for k in keys if given.get(k)), "")
     path = of("path", "filePath", "file")
-    folder = "📄 " + (words(os.path.basename(os.path.dirname(path)), 3, 24) if os.path.dirname(path) else "Files")
+    to, color = reached(tool, given)
     if tool in ("shell", "bash"):
         line = re.sub(r"^(cd \S+ *(&&|;) *|\w+=\S* +)+", "", " ".join(of("command").split()))
-        parts = re.split(r" *(?:&&|\|\||;|\|) *", line.split("<<")[0])  # what follows << is text, not commands
-        to, color = next(((to, color) for found, to, color in SHELL if any(re.match(rf"(?:{found})(?!\S)", part) for part in parts)), ("💻 Shell", "grey"))
         return to, color, of("description") or line
     verb = {"read": "reads", "edit": "edits", "write": "writes", "patch": "edits", "apply_patch": "edits"}.get(tool)
     if verb:
-        return folder, "blue", f"{verb} {os.path.basename(path) or 'files'}"
+        return to, color, f"{verb} {os.path.basename(path) or 'files'}"
     if tool in ("grep", "glob"):
-        return "🔎 Search", "blue", f"looks for {of('pattern')}"
+        return to, color, f"looks for {of('pattern')}"
     if tool in ("webfetch", "websearch"):
-        return "🌐 Web", "cyan", of("url", "query")
+        return to, color, of("url", "query")
     if tool == "subagent":
-        return "🤖 Subagent", "pink", of("description", "prompt")
-    return "🔧 " + words(tool.replace("_", " "), 3, 24), "white", next((str(v) for v in given.values() if isinstance(v, str)), tool)
+        return to, color, of("description", "prompt")
+    return to, color, next((str(v) for v in given.values() if isinstance(v, str)), tool)
 
 
 def outcome(ok, result):
@@ -187,7 +188,7 @@ def serve(prompt, generate=generate):
 
 def selftest():
     import io
-    global SESSION, api
+    global SESSION, QUIET, UNTIL, api
     asked, stdin, stdout = [], sys.stdin, sys.stdout
     def session(lines, generate):
         sys.stdin, sys.stdout = io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), io.StringIO()
@@ -245,8 +246,15 @@ def selftest():
         SESSION = "ses_left"
         remove()
         assert SESSION is None and calls == [("DELETE", "/api/session/ses_left", None)], calls
+        calls.clear()
+        api = lambda method, path, *a, **k: calls.append(method) or ({"_tag": "ServiceUnavailableError", "message": "Free usage limit reached."} if path.endswith("/generate") else {"data": {"id": "ses_l"}})
+        assert generate("batch") == generate("batch") == "" and calls == ["POST", "PATCH", "POST", "DELETE"] and SESSION is None, calls  # a reached limit is not asked again at once
+        QUIET = 0
+        assert generate("batch") == "" and len(calls) == 8, calls  # but later it is
+        api, UNTIL = real_api, 0
+        assert api("GET", "/") == {}  # no time left: nothing is started
     finally:
-        SESSION, api = real_session, real_api
+        SESSION, api, QUIET = real_session, real_api, 0
     print("ok")
 
 

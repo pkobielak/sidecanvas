@@ -369,7 +369,7 @@ for line in sys.stdin:
 	assert(real.starts('a', 'Read', { path: 'README.md' }).action === 'allow' && real.starts('b', 'Read', { path: 'gone.md' }).action === 'allow', 'a tool call is let through')
 	real.starts('sub1', 'shell_command', { command: 'echo from a subagent' })
 	assert((await real.ends('sub1', 'shell_command', { output: 'x', exitCode: 0 })) === undefined, "a subagent's call is let through")
-	await real.shows('two running calls, and no row for the subagent\'s', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null && t.calls[0].tool === 'Read' && t.calls[0].hint === 'README.md')
+	await real.shows('two running calls, and no row for the subagent\'s', ([t]) => t.title === 'Said hello' && t.calls.length === 2 && t.calls[1].draw?.label === 'reads gone.md' && t.calls[0].end === null && t.calls[0].tool === 'Read' && t.calls[0].kind[0] === '📄 Files')
 	assert((await real.ends('a', 'Read', { text: 'file' })) === undefined && (await real.ends('b', 'shell_command', { output: 'cat: no such file', exitCode: 1 })) === undefined, 'a result is left as it is')
 	real.starts('c', 'todo_write', {})
 	await real.shows('how the calls ended, and the plan', ([t]) => t.calls[0].ok === true && t.calls[0].note === 'read' && t.calls[1].ok === false && t.calls[1].note === 'no such file' && t.chain?.nodes.length === 3)

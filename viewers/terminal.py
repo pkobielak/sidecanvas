@@ -14,7 +14,7 @@ session's screen and says so in the screen record: up, its width, its process.
 What it paints beside the drawings (turns, named rows) comes from core/rows.py, with the adapter's namer,
 adapters/<adapter>/namer.py. Without a namer the canvas shows drawings only.
 """
-import contextlib, io, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, tty
+import contextlib, io, json, math, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, tty
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -97,13 +97,19 @@ def pr_rows(prs, cols):
 
 
 def with_raw(turns):
-    # a call the namer has not named yet shows its tool and what it acts on; its own words come about a second later
+    # a call the namer has not named yet shows what it reaches and a bar in the place of its words, never the raw input
     for turn in turns:
-        for call in turn["calls"]:
+        for k, call in enumerate(turn["calls"]):
             if call["draw"] is None and call["tool"]:
-                tool = str(call["tool"]).split("__")[-1]  # mcp__server__tool
-                call["draw"] = {"to": tool, "label": call["hint"] or tool, "color": "grey", "raw": True}
+                call["draw"] = {"to": call["kind"][0], "color": call["kind"][1], "label": "▒" * (16 + k * 7 % 11), "raw": True}
     return turns
+
+
+def bone(call, now, tone):
+    # the colour of a call's words, or of the bar in their place: it breathes while they can still come, then stands still
+    if not call["draw"].get("raw"):
+        return tone
+    return 238 + round(2.5 + 2.5 * math.sin(now * 5)) if now - call["t"] < 30 else 238
 
 
 def state_of(call, turn, is_last):
@@ -122,17 +128,17 @@ def edge_rows(call, state, k, total, frame, now, arrow, cols):
     to, label = clean(d.get("to", "?"), 28), clean(d.get("label", ""), max(20, cols - 7))
     note = clean(call["note"], max(12, cols - arrow - wid(to) - 14)) if call["note"] else None  # whatever the row has left
     if state == "active":
-        line, head, label = flow(arrow, frame, col), c(col, "▶", bold=True), c(255, label, bold=True)
+        line, head, label = flow(arrow, frame, col), c(col, "▶", bold=True), c(bone(call, now, 255), label, bold=True)
         # nothing tells us when the human answered, so this says what is known: they were asked
         status = c(221, (f"◐ asked for your approval " if call.get("wait") else f"{SPIN[frame // 2 % 4]} ") + f"{now - call['t']:.1f}s", bold=bool(call.get("wait")))
     elif state == "ok":
-        line, head, label = c(71, "━" * arrow), c(71, "▶"), c(250, label)
+        line, head, label = c(71, "━" * arrow), c(71, "▶"), c(bone(call, now, 250), label)
         status = c(78, "✔ " + (note or f"{call['end'] - call['t']:.1f}s"))
     elif state == "fail":
-        line, head, label = c(167, "━" * arrow), c(167, "✖"), c(174, label)
+        line, head, label = c(167, "━" * arrow), c(167, "✖"), c(bone(call, now, 174), label)
         status = c(203, "✖ " + (note or "failed"), bold=True)
     else:
-        line, head, label = c(240, "╌" * arrow), c(240, "▶"), c(240, label)
+        line, head, label = c(240, "╌" * arrow), c(240, "▶"), c(bone(call, now, 240), label)
         status = c(240, "⊘ no result")
     target = c(16, f" {to} ", bg=col, bold=state == "active")
     joint = "━" if total == 1 else "┏" if k == 0 else "┗" if k == total - 1 else "┣"
@@ -491,9 +497,11 @@ def selftest():
         assert shows(10 ** 6)[1][0] == 1 and shows(10 ** 6)[0] == 200 * high - room  # g: the oldest line on top
     finally:
         me.picture_rows = real
-    raw = with_raw(fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 1, "tool": "Bash", "hint": "npm test"}, {"op": "call", "id": 2, "t": 1, "tool": "Read"}])[0])
+    raw = with_raw(fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 1, "tool": "Bash", "to": "🧪 Tests", "color": "green", "hint": "npm test"}, {"op": "call", "id": 2, "t": 1, "tool": "Read"}])[0])
     said = "\n".join(plain(turn_rows(raw[0], True, 0, 3, 80)))
-    assert "npm test" in said and " Bash " in said and said.count("Read") == 2  # not named yet: its tool, and what it acts on if that is known
+    assert "npm test" not in said and " 🧪 Tests " in said and " 📄 Files " in said and said.count("▒" * 16) == 2, said  # not named yet: what it reaches, and a bar for its words
+    waits = raw[0]["calls"][0]
+    assert len({bone(waits, 1 + k / 10, 255) for k in range(20)}) > 3 and {bone(waits, 40 + k / 10, 255) for k in range(20)} == {238}  # the bar breathes, not for ever
     late = fold([{"op": "picture", "n": 1, "num": 1, "art": []}, {"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 1, "t": 5}, {"op": "done", "id": 1, "t": 4, "ok": True}])[0][0]
     assert len(late["pictures"]) == 1 and late["calls"][0]["end"] == 5  # a drawing waits for its turn; a result recorded first does not end before its call
     print("ok")
