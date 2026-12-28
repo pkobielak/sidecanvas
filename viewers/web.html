@@ -36,9 +36,6 @@ pre{margin:.3em 0 0;font:inherit;font-variant-ligatures:none;overflow-x:auto}
 .t-working,.t-pulse{font-weight:bold;animation:pulse 1.2s linear infinite;animation-delay:var(--clock)}
 .t-working *,.t-pulse *{color:inherit!important}
 @keyframes pulse{0%,100%{color:#ffaf00}25%,75%{color:#ffd75f}50%{color:#ffffaf}}
-/* the bar in the place of a call's words: it breathes for about 30 s, then stands still */
-.bone{display:inline-block;height:.8em;border-radius:.2em;background:#444;animation:bone 1.2s ease-in-out 25}
-@keyframes bone{50%{background:#666}}
 .t-grow{display:inline-block;animation:grow 1.2s linear both;animation-delay:var(--age)}
 @keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 .t-new{animation:flash .7s steps(1) 11 both;animation-delay:var(--age)}
@@ -83,13 +80,13 @@ function clock(){return Date.now()/1000+skew}  // the session's clock, not this 
 function secs(x){return (+x).toFixed(1)+'s'}
 function turn(t,isLast){
   var now=clock(),failed=0,h='<div class="th">━━ turn '+esc(t.n)+' · <b>'+esc(t.title||'…')+'</b><i></i></div>'
-  // a call shows at once, by what it reaches and a bar for its words, until the namer has said them; draw false: it is shown as a plan
-  var edges=(t.calls||[]).filter(function(c){return c.draw||(c.draw==null&&c.tool)})
+  // a call shows once the namer has put it in words; draw false: it is shown as a plan
+  var edges=(t.calls||[]).filter(function(c){return c.draw})
   edges.forEach(function(c,k){
-    var d=c.draw||{to:(c.kind||[])[0],color:(c.kind||[])[1]},st=c.end!=null?(c.ok?'ok':'fail'):isLast&&t.end==null?'active':'gone'  // no result and the turn moved on: interrupted
+    var d=c.draw,st=c.end!=null?(c.ok?'ok':'fail'):isLast&&t.end==null?'active':'gone'  // no result and the turn moved on: interrupted
     failed+=st=='fail'
     var status=st=='active'?'<span class="st" data-t="'+(+c.t)+'"></span>':st=='ok'?'✔ '+esc(c.note||secs(c.end-c.t)):st=='fail'?'✖ '+esc(c.note||'failed'):'⊘ no result'
-    h+='<div class="call '+st+'" style="--c:'+(tint(String(d.color))||'#bcbcbc')+'"><div class="lab"><u>'+(k?'┃':' ')+'</u>  '+(c.draw?esc(d.label):'<span class="bone" style="width:'+(16+k*7%11)+'ch"></span>')+'</div>'+
+    h+='<div class="call '+st+'" style="--c:'+(tint(String(d.color))||'#bcbcbc')+'"><div class="lab"><u>'+(k?'┃':' ')+'</u>  '+esc(d.label)+'</div>'+
       '<div class="arr"><u>'+(edges.length==1?'━':k==0?'┏':k==edges.length-1?'┗':'┣')+'</u><span class="ln'+(st=='active'?' hv':'')+'">'+(st=='gone'?'╌╌╌╌╌╌':'━━━━━━')+'</span>'+
       '<span class="hd">'+(st=='fail'?'✖':'▶')+'</span> <span class="to">'+esc(d.to||'?')+'</span>  <span class="s">'+status+'</span></div></div>'
   })

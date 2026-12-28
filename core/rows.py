@@ -133,7 +133,7 @@ def words(text, most, room=999):
 
 
 def reached(tool, given):
-    # what a call reaches, by rule: (name, colour). Known at once, so a viewer can show the call before the namer has put it in words
+    # what a call reaches, by rule: (name, colour)
     given, name = given if isinstance(given, dict) else {}, str(tool or "tool").split("__")[-1]  # mcp__server__tool
     of, low = lambda *keys: next((str(given[k]) for k in keys if given.get(k)), ""), name.lower()
     if low in ("shell", "bash", "shell_command", "exec_command"):
@@ -194,6 +194,7 @@ def render_loop(canvas, events, worker=None):
     def name():
         worker and worker.ask('{"i":0,"prompt":"session started"}')  # warm-up: the first answer of a fresh process takes seconds, later ones about 0.6s
         tried = missed = 0
+        named = lambda some: [{**o, "t": time.time()} if o["op"] == "draw" else o for o in some]  # when its system could first be seen
         while True:
             batch = asks[:BATCH]  # a backlog goes to the namer in parts it can answer in time
             if not batch:
@@ -219,7 +220,7 @@ def render_loop(canvas, events, worker=None):
                     if wid(str(o[key])) > fits]
             if long:
                 held = [o for o, *_ in long]
-                append(canvas, *[o for o in drawn if o not in held])  # the others need not wait
+                append(canvas, *named(o for o in drawn if o not in held))  # the others need not wait
                 shorten(worker, long)
                 drawn = held
             # a missing note is fine (a call and its result may share one answer); anything else unanswered is a miss
@@ -230,7 +231,7 @@ def render_loop(canvas, events, worker=None):
                 stats["raw"] = clip(reply, 400)
             with lock:
                 del asks[:len(batch)]
-                append(canvas, *drawn, *([] if asks else [{**mark, **stats, **({"miss": missed} if missed else {})}]))
+                append(canvas, *named(drawn), *([] if asks else [{**mark, **stats, **({"miss": missed} if missed else {})}]))
                 if not asks:
                     tried = missed = 0
     threading.Thread(target=name, daemon=True).start()
@@ -265,7 +266,7 @@ def render_loop(canvas, events, worker=None):
                     calls[tid] = n
                     turn_of[n] = turn
                     names[n] = clip(str(ev.get("name") or ""), 40)
-                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": names[n], **dict(zip(("to", "color"), reached(names[n], ev.get("input"))))})
+                    facts.append({"op": "call", "id": n, "t": t, "tid": tid, "tool": names[n]})
                     new.append({"i": n, "tool": ev.get("name"), "input": clip(ev.get("input"), 3000 if ev.get("long") else 300), "max": int(room(canvas) * 0.85)})
                     if tid in early:
                         lines.insert(0, early.pop(tid))
@@ -312,7 +313,7 @@ def fold(ops):
                 new(o["n"], o["t"])
             elif op == "call":
                 turn = turns[-1] if turns else new()
-                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "kind": (o["to"], o.get("color")) if o.get("to") else reached(o.get("tool"), None)}
+                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool")}
                 home[o["id"]] = turn
                 turn["calls"].append(calls[o["id"]])
             elif op == "done":
@@ -388,7 +389,7 @@ def selftest():
                 return [o for o in load(path) if o.get("op") != "pos"]
 
             pre, post = {"kind": "tool-start", "name": "Read", "input": {"n": True, "path": "/a/proj/file"}}, {"kind": "tool-end", "ok": True}
-            called = {"op": "call", "tool": "Read", "to": "📄 proj", "color": "blue"}  # what a viewer can show of a call before it has a name
+            called = {"op": "call", "tool": "Read"}
             idle, ask = {"kind": "turn-end", "aborted": True}, {"t": 1, "kind": "prompt"}
             got = rendered("a.canvas", [], [ask, {**post, "t": 2, "id": "a"}, {**pre, "t": 2, "id": "a"}, {**idle, "t": 3}, {**idle, "t": 4}],
                            '{"i":[1],"title":"no"} {"i":1,"title":"T"}', "title")
