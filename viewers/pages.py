@@ -157,7 +157,7 @@ def grid(page, frame, cols, rows, moving):
     return out
 
 
-GRACE = 6  # seconds the calls stay once the turn is over
+GRACE = 6  # seconds the calls stay under a drawing once the turn is over
 SAID = 4  # how many tool calls the lantern's captions hold
 
 
@@ -614,8 +614,11 @@ def paint_loop(canvas, screen=False):
         os.execv(sys.executable, [sys.executable, leave] + sys.argv[1:])
 
 
-def calls_stay(pages, now):  # the last turn's calls, while it runs and long enough after it to read them; a new prompt is a new turn
-    return busy_turn(pages) or bool(pages[-1][0]) and now - pages[-1][0]["end"] < GRACE
+def calls_stay(pages, now):
+    # the last turn's calls, while it runs and long enough after it to read them; without a drawing they are what the page holds,
+    # and stay until the next prompt, which is a new turn
+    turn = pages[-1][0]
+    return busy_turn(pages) or bool(turn) and (not turn["pictures"] or now - turn["end"] < GRACE)
 
 
 def busy_turn(pages):
@@ -635,7 +638,9 @@ def selftest():
     finally:
         T.art_rows = paints
     done = pages_of(turns_of(ops + [{"op": "end", "n": 3, "t": 3}]), 60, 20)
-    assert calls_stay(pages, 99) and calls_stay(done, 3 + GRACE - 1) and not calls_stay(done, 3 + GRACE)  # time to read the last calls
+    drew = pages_of(turns_of(ops + [pic(3, ["x"]), {"op": "end", "n": 3, "t": 3}]), 60, 20)
+    assert calls_stay(pages, 99) and calls_stay(drew, 3 + GRACE - 1) and not calls_stay(drew, 3 + GRACE)  # time to read the last calls
+    assert calls_stay(done, 9999)  # nothing was drawn: they stay
     assert calls_stay(done, 1) and not calls_stay([(None, 0, 1, [])], 1)
     assert busy_turn(pages) and not busy_turn(done)  # an open turn is fast, an ended one slow
     ball, st, now = globe(1, 60, 20), Stage(), 100.0
