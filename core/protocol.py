@@ -66,7 +66,7 @@ def running(canvas):
     # the events of the turn that runs now, from its prompt on; empty when none does
     turn = []
     for ev in store.load(canvas + "-events"):
-        turn = [ev] if ev.get("kind") == "prompt" else [] if ev.get("kind") == "turn-end" else turn and turn + [ev]
+        turn = [ev] if ev.get("kind") == "prompt" else [] if ev.get("kind") == "turn-end" and not ev.get("back") else turn and turn + [ev]
     return [] if len(turn) == 1 and turn[0].get("queued") else turn  # it did nothing yet: the human may have taken it back to edit it
 
 
@@ -157,9 +157,9 @@ def tool(msg):
 def turn_end(msg):
     canvas = store.canvas_of(msg)
     text, aborted = msg.get("text"), bool(msg.get("aborted"))
-    store.append(canvas + "-events", {"t": time.time(), "kind": "turn-end", "aborted": aborted, **({} if text is None else {"text": store.clip(str(text), 12000)})})
     scr = store.screen(canvas)
     reason = None if aborted or msg.get("again") or not scr or not scr.get("up") else checks.go_back(canvas, str(text or ""))
+    store.append(canvas + "-events", {"t": time.time(), "kind": "turn-end", "aborted": aborted, "back": bool(reason), **({} if text is None else {"text": store.clip(str(text), 12000)})})
     if reason:
         return {"go_back": reason}
     queued = waiting(canvas)
@@ -316,6 +316,9 @@ def selftest():
             assert turns("q5", one, start("a"), start("b"), two, stop("a"), cut) == ["one", ".", "two"]  # not while another call runs
             assert turns("q6", one, two, done, three) == ["one", ".", "two", "three"]  # taken back and sent again before it did anything
             assert turns("q7", one, cut, two) == ["one", ".", "two"] and turns("q8", one, ("prompt", {"text": "two", "queues": False})) == ["one", "two"]
+            up, back = ("screen", {"up": True, "cols": 100}), ("turn-end", {"text": long})  # an answer with shape and no drawing is sent back
+            assert turns("q9", up, one, back, two, ("turn-end", {"text": "x", "again": True})) == ["one", ".", ".", "two"]  # sent back: the turn goes on
+            assert turns("q10", up, one, back, two, cut) == ["one", ".", ".", "two"] and turns("q11", up, one, back, cut, two) == ["one", ".", ".", "two"]
             uid, home = os.getuid, os.environ.get("HOME", "")
             try:  # a temp folder of somebody else, as on Linux: our files are not left where others can put theirs first
                 assert store.private("x") == os.path.join(d, "x")
