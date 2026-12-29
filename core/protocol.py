@@ -319,6 +319,13 @@ def selftest():
             up, back = ("screen", {"up": True, "cols": 100}), ("turn-end", {"text": long})  # an answer with shape and no drawing is sent back
             assert turns("q9", up, one, back, two, ("turn-end", {"text": "x", "again": True})) == ["one", ".", ".", "two"]  # sent back: the turn goes on
             assert turns("q10", up, one, back, two, cut) == ["one", ".", ".", "two"] and turns("q11", up, one, back, cut, two) == ["one", ".", ".", "two"]
+            half = os.path.join(d, "half.canvas")
+            append(half, {"a": "ok 🎉 \ud83d"})  # half an emoji, from a text cut inside it: only that half is lost
+            assert load(half) == [{"a": "ok 🎉 ?"}]
+            with open(half, "ab") as f:
+                f.write('{"b": "é'.encode()[:-1] + b"\n")  # a line cut inside a character: the lines around it still count
+            append(half, {"c": 1})
+            assert load(half) == [{"a": "ok 🎉 ?"}, {"c": 1}]
             uid, home = os.getuid, os.environ.get("HOME", "")
             try:  # a temp folder of somebody else, as on Linux: our files are not left where others can put theirs first
                 assert store.private("x") == os.path.join(d, "x")

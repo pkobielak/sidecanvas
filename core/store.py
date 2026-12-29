@@ -24,7 +24,7 @@ def clip(o, n=400):
 
 def append(path, *objs):
     # one write() per call, so lines from concurrent hook processes never interleave
-    data = "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in objs).encode()
+    data = "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in objs).encode(errors="replace")  # half an emoji becomes "?"
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)  # the first session in a folder starts before its harness creates that folder
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
@@ -36,7 +36,7 @@ def append(path, *objs):
 def load(path):
     ops = []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     ops.append(json.loads(line))
