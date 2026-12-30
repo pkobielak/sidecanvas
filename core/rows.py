@@ -16,12 +16,12 @@ it as namer.py in its folder:
                            state is a dict that lives as long as the process.
 Without a namer the canvas shows drawings only.
 """
-import glob, importlib.util, json, os, re, subprocess, sys, tempfile, threading, time
+import importlib.util, json, os, re, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from core.checks import wid
-from core.store import PR_URL, append, clip, load, screen
+from core.store import PR_URL, append, clip, live_of, load, screen
 
 BATCH = 20  # events the namer gets in one request: 40 took it up to 22 s, and after 30 s it is given up
 MODEL = "no namer"  # the namer's model once one is known
@@ -325,33 +325,40 @@ def render_loop(canvas, events, worker=None):
 
 
 def watch(canvas):
-    # what a running command prints, while it runs: its `canvas: key=value` lines and the last lines of the rest.
-    # shortcut: read from the file Claude Code keeps a running command's output in, which is not documented; if it moves,
-    # a long call shows no progress. Lines of a background command land on the call that runs now.
-    files = f"/tmp/claude-{os.getuid()}/*/{os.path.basename(canvas)[:-len('.canvas')]}/tasks/*.output"
-    seen = {path: os.path.getsize(path) for path in glob.glob(files)}
+    # the progress values a running command appends to the session's own file (the draw tool told it where), as they come
+    path, pos = live_of(canvas), None
     while True:
+        try:
+            with open(path, "rb") as f:
+                size, ours = os.fstat(f.fileno()).st_size, os.fstat(f.fileno()).st_uid == os.getuid()
+                pos = size if pos is None else 0 if size < pos else pos  # what was there before this viewer started is in the canvas already
+                f.seek(pos)
+                whole = f.read().rpartition(b"\n")[0]  # half a line waits for its end
+        except OSError:
+            pos, whole = 0, b""
+        if whole:
+            pos += len(whole) + 1
+            vals = {k: v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', whole.decode(errors="replace"))}
+            ours and vals and append(canvas, {"op": "live", "vals": vals})
         time.sleep(0.3)
-        for path in glob.glob(files):
-            try:
-                with open(path, "rb") as f:
-                    f.seek(seen.get(path, 0))
-                    whole = f.read().rpartition(b"\n")[0]  # half a line waits for its end
-            except OSError:
-                continue
-            if whole:
-                seen[path] = seen.get(path, 0) + len(whole) + 1
-                lines = [line for line in whole.decode(errors="replace").splitlines() if line.strip()]
-                vals = {k: v.strip('"') for line in lines if line.startswith("canvas:") for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', line)}
-                append(canvas, {"op": "live", "vals": vals, "lines": [clip(line, 200) for line in lines if not line.startswith("canvas:")][-3:]})
 
 
 def fold(ops):
-    turns, calls, home, lat, model, miss, prs, waiting, stage = [], {}, {}, [], MODEL, 0, [], {}, None
+    turns, calls, home, lat, model, miss, prs, waiting, stage, early = [], {}, {}, [], MODEL, 0, [], {}, None, {}
 
     def new(n=0, t=None):
         turns.append({"n": n, "t": t, "title": None, "calls": [], "chain": None, "pictures": waiting.pop(n, []), "end": None, "summary": None})
         return turns[-1]
+
+    def given(call, vals):
+        # a call gets the values its command sent, and with the first of them the picture the agent drew for it
+        nonlocal stage
+        if stage and vals:
+            call["art"], stage = stage, None
+        call["vals"].update(vals)
+        for k, v in vals.items():
+            if re.fullmatch(r"-?\d+(?:\.\d+)?", v):
+                call["past"].setdefault(k, []).append(float(v))  # for a curve of the value over time
 
     for o in ops:
         try:
@@ -360,20 +367,21 @@ def fold(ops):
                 new(o["n"], o["t"])
             elif op == "call":
                 turn = turns[-1] if turns else new()
-                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "art": None, "vals": {}, "past": {}, "lines": []}
+                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "art": None, "vals": {}, "past": {}}
                 home[o["id"]] = turn
                 turn["calls"].append(calls[o["id"]])
+                given(calls[o["id"]], early)  # its first values were here before it
+                early = {}
             elif op == "stage":
                 stage = o["art"]  # the picture the agent drew for a command: it waits for the call that sends it values
             elif op == "live":
-                for call in [c for c in calls.values() if c["end"] is None][-1:]:  # the call that runs now
-                    if stage and o["vals"]:
-                        call["art"], stage = stage, None
-                    call["vals"].update(o["vals"])
-                    for k, v in o["vals"].items():
-                        if re.fullmatch(r"-?\d+(?:\.\d+)?", v):
-                            call["past"].setdefault(k, []).append(float(v))  # for a curve of the value over time
-                    call["lines"] = (call["lines"] + o["lines"])[-3:]
+                running = [c for c in calls.values() if c["end"] is None][-1:]  # the call that runs now
+                if running:
+                    given(running[0], o["vals"])
+                elif stage:  # a command's first values can be here before the record of its call: they wait for it
+                    early = {**early, **o["vals"]}
+                elif calls and list(calls.values())[-1]["art"]:  # and its last ones after the call has ended
+                    given(list(calls.values())[-1], o["vals"])
             elif op == "done":
                 calls[o["id"]].update(end=max(o["t"], calls[o["id"]]["t"]), ok=o["ok"])
             elif op == "wait":
@@ -531,10 +539,10 @@ def selftest():
         finally:
             p.kill()
     stage = fold([{"op": "stage", "art": ["<fill a/b>██</fill>"]}, {"op": "call", "id": 0, "t": 1}, {"op": "done", "id": 0, "t": 1, "ok": True},
-                  {"op": "call", "id": 1, "t": 1}, {"op": "live", "vals": {"a": "1"}, "lines": ["x"]}, {"op": "done", "id": 1, "t": 2, "ok": True},
-                  {"op": "call", "id": 2, "t": 3}, {"op": "live", "vals": {}, "lines": ["1", "2"]}, {"op": "live", "vals": {}, "lines": ["3", "4"]}])[0][0]["calls"]
-    # a picture goes to the call that sends it values, not to a quick call before it; what is printed, to the call that runs now
-    assert not stage[0]["art"] and stage[1]["art"] and stage[1]["vals"] == {"a": "1"} and stage[1]["lines"] == ["x"] and not stage[2]["art"] and stage[2]["lines"] == ["2", "3", "4"]
+                  {"op": "live", "vals": {"a": "1"}}, {"op": "call", "id": 1, "t": 1}, {"op": "live", "vals": {"a": "2"}}, {"op": "done", "id": 1, "t": 2, "ok": True},
+                  {"op": "live", "vals": {"a": "3"}}, {"op": "call", "id": 2, "t": 3}])[0][0]["calls"]
+    # a picture goes to the call that sends it values, not to a quick call before it; a value may be here before its call, or after its end
+    assert not stage[0]["art"] and stage[1]["art"] and stage[1]["vals"] == {"a": "3"} and stage[1]["past"] == {"a": [1.0, 2.0, 3.0]} and not stage[2]["art"] and stage[2]["vals"] == {}
     print("ok")
 
 

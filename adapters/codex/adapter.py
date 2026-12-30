@@ -39,7 +39,7 @@ def exit_code(transcript, call):
 class Codex(hookshape.Harness):
     name = "codex"
     opens_at_prompt = True
-    extra = {"tool_hint": ' (its name ends in __draw; if it is not among your tools, load it with a tool search for "sidecanvas draw")'}
+    extra = {"long_calls": True, "tool_hint": ' (its name ends in __draw; if it is not among your tools, load it with a tool search for "sidecanvas draw")'}
 
     def pane(self, ev):
         # ev: a hook event, or the _meta of a draw call; both carry the session's id

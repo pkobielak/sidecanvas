@@ -112,16 +112,19 @@ def draw(msg):
         return said(f"NOT drawn: your drawing is {widest} columns wide but the canvas pane has {room} now. Redraw within {room} columns.")
     if redo is None and not re.fullmatch(r"[a-z][a-z-]{1,19}", form or ""):  # the choice of form has to be a conscious one
         return said("NOT drawn: say which form fits this content (the tool's form field). Choose by what the content is about:\n\n" + rules.FORMS)
-    if checks.only_list(seen):  # as_is does not get past this one
+    mine = seen != art  # a picture of a command's progress: a row for each part is its natural shape, and it must not cost a second try
+    if not mine and checks.only_list(seen):  # as_is does not get past this one
         return said("NOT drawn: this is a list of text lines, not a picture. Ask what the content is about and draw that form (they are listed in the CANVAS rules): parts and their states as a flow, timeline or map with the state marked on each part; amounts as bars. Place things by how they relate.")
     loose = checks.loose_ends(seen)
-    if msg.get("as_is"):  # for a line that stands free on purpose, not for a box whose side misses its corner
+    if msg.get("as_is") or mine:  # for a line that stands free on purpose, not for a box whose side misses its corner
         loose = [end for end in loose if "should meet" in end]
     if loose:
         return said("NOT drawn: some rows look miscounted, so lines do not meet.\n- " + "\n- ".join(loose[:4]) + "\nFix the spacing in those rows and draw again." + ("" if msg.get("as_is") else " If a free-standing line is intended, draw again with as_is set."))
-    if seen != art:  # a picture of a command's progress: it belongs to that call, not to the answer
+    if mine:  # it belongs to that call, not to the answer
+        live = store.live_of(canvas)
+        os.makedirs(os.path.dirname(live), 0o700, exist_ok=True)
         store.append(canvas, {"op": "stage", "art": art, "t": time.time()})
-        return said("kept for your command: it shows on the command that prints `canvas: key=value` lines, while it runs. It has no drawing number.")
+        return said(f"kept for your command: it shows on that command while it runs, and has no drawing number. The command sets the values by appending lines to {live}, only on a change, like this: echo \"done=3 of=17 now=tests\" >> {live}")
     ops = store.load(canvas)
     # the terminal viewer numbers turns by counting prompts; count them here too, it may not have recorded this turn yet
     turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [sum(e.get("kind") == "prompt" and "t" in e for e in store.load(canvas + "-events"))])
@@ -292,6 +295,9 @@ def selftest():
             assert drawn("█", title="Again", redraw=1).startswith("redrawn: drawing 1") and drawn("█", redraw=99).startswith("NOT drawn: there is no drawing 99")
             assert load(cv)[-1]["title"] == "Again" and load(cv)[-1]["form"] == "flow" and handle("turn-end", {**s, "text": long}) == {}  # an answer with a drawing passes
             assert drawn("<fill done/of>████</fill> <show now>…</show>").startswith("kept for your command") and load(cv)[-1]["op"] == "stage"  # a call's picture is no drawing
+            rows = "\n".join(f"<tint s{k}>● site {k}</tint> ┃ <fill m{k}/top>████</fill>" for k in range(4))
+            assert drawn(rows).startswith("kept") and drawn("\n".join(f"● site {k} ████" for k in range(4))).startswith("NOT drawn: this is a list")  # rows with a dot each are fine for progress, not for an answer
+            assert drawn("╭──╮\n│ <show a>ab</show> │\n╰──╯").startswith("NOT drawn: some rows")  # a broken box is still refused
             assert drawn("<pick load>" + "▁▂▃▄▅▆▇█" * 20 + "</pick>").startswith("kept")  # 160 characters to pick from take the room of one
             drawn("<working>… a</working> ━▶ b", title="Build")
             assert "still shows a part in progress" in handle("turn-end", {**s, "text": "ok"})["go_back"]

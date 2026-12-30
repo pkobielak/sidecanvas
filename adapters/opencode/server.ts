@@ -35,7 +35,7 @@ export const adapter = (core: Core = python, dir = DIR) => ({
 	id: 'sidecanvas',
 	async setup(ctx: any) {
 		mkdirSync(dir, { recursive: true })
-		const brief = await core('rules', { extra: { tool_hint: ` (${DRAW})` } })
+		const brief = await core('rules', { extra: { tool_hint: ` (${DRAW})`, long_calls: true } })
 		if (!brief.tool) return console.error('sidecanvas: the core did not answer (is python3 here?), the canvas stays off')
 		const where = (session: string) => ({ session, dir, adapter: 'opencode' })
 		const screen = (session: string) => {

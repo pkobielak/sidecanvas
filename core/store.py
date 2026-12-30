@@ -52,6 +52,12 @@ def canvas_of(msg):
     return os.path.join(str(msg["dir"]), re.sub(r"[^\w.-]", "", str(msg["session"]))) + ".canvas"
 
 
+def live_of(canvas):
+    # the file a running command appends its progress values to. In /tmp, because every harness lets its commands write there;
+    # the folder is ours alone
+    return os.path.join("/tmp", f"sidecanvas-{os.getuid()}", os.path.basename(canvas)[:-len(".canvas")])
+
+
 def screen(canvas):
     # None: no screen was ever opened for this session. Otherwise {"up", "cols"}: cols is the room a drawing has.
     try:

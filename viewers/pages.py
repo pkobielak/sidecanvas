@@ -161,35 +161,18 @@ GRACE = 6  # seconds the calls stay under a drawing once the turn is over
 SAID = 4  # how many tool calls the lantern's captions hold
 
 
-LONG = 8  # seconds after which a running call that prints takes the stage
-
-
 def staged(turn, now):
-    # the call that takes the stage: the newest one while it runs; at once with a picture of its own, after LONG with what it printed
+    # the call that takes the stage: the newest one, while it runs, if the agent drew a picture for it
     named = named_of(turn) if turn else []
     call = named[0][1] if named else None
-    live = call and T.state_of(call, turn, True) == "active" and not call.get("wait")
-    return call if live and (call["art"] or call["lines"] and now - call["t"] >= LONG) else None
+    return call if call and call["art"] and T.state_of(call, turn, True) == "active" and not call.get("wait") else None
 
 
-def stage_rows(call):
-    return len(call["art"]) if call["art"] else 4  # a count and three lines
-
-
-def panel(out, row, call, now, cols, hue_, name):
-    # the stage of a long call: its own picture, or else a count if it prints one, and its last lines
-    if call["art"]:
-        left = max(0, (cols - max(wid(re.sub(TAG, "", filled(r, {}))) for r in call["art"])) // 2)
-        for k, r in enumerate(T.art_rows([filled(r, call["vals"], call["past"]) for r in call["art"]], int(now * 10), True)):
-            put(out, row + k, left, r, (name, f"art{k}"))
-        return
-    wide = min(cols - 8, 60)
-    count = re.search(r"(\d+) ?(?:/|of) ?(\d+)", call["lines"][-1])
-    if count and 0 < int(count.group(1)) <= int(count.group(2)):  # it counts its own steps
-        done = round(int(count.group(1)) / int(count.group(2)) * wide * 0.6)
-        put(out, row, (cols - wide) // 2, T.c(hue_, "█" * done) + T.c(238, "░" * (round(wide * 0.6) - done)) + T.c(252, f"  {count.group(1)} of {count.group(2)}"), (name, "bar"))
-    for k, text in enumerate(call["lines"]):
-        put(out, row + 1 + k, (cols - wide) // 2, T.c(252 if k == len(call["lines"]) - 1 else 242, T.fit(text, wide)), (name, f"line{k}"))  # as in a terminal: from the left
+def panel(out, row, call, now, cols, name):
+    # the stage of a long call: its picture, with the values its command sent so far
+    left = max(0, (cols - max(wid(re.sub(TAG, "", filled(r, {}))) for r in call["art"])) // 2)
+    for k, r in enumerate(T.art_rows([filled(r, call["vals"], call["past"]) for r in call["art"]], int(now * 10), True)):
+        put(out, row + k, left, r, (name, f"art{k}"))
 
 
 def outcome(call, turn, last, now):
@@ -226,8 +209,8 @@ def captions(turn, count, now, cols, big=None):
         put(out, row, (cols,), T.c(250 if k else 255, label, bold=not k), ((turn["n"], i), "label"))
         put(out, row + 1, (cols,), T.c(hue_, to) + "   " + T.c(tone, T.fit(words, cols - wid(to) - 7), bold=state == "fail" and not k), ((turn["n"], i), "more"))
         if call is big:
-            panel(out, row + 2, call, now, cols, hue_, (turn["n"], i))
-        row += 3 + (stage_rows(call) if call is big else 0)  # the calls before it slide down
+            panel(out, row + 2, call, now, cols, (turn["n"], i))
+        row += 3 + (len(call["art"]) if call is big else 0)  # the calls before it slide down
     return out
 
 
@@ -597,7 +580,7 @@ def paint_loop(canvas, screen=False):
             talking = working and not reading and not fresh and named > 0
             above = radius * (1.5 if talking and len(moons_of(turn, now, cols, 1, 0)) > 4 else 1) + 2  # the lantern, and the moons over it
             big = staged(turn, now) if talking else None
-            extra = stage_rows(big) if big else 0
+            extra = len(big["art"]) if big else 0
             said = max(1, min(SAID, int(rows - above - radius - 1 - extra) // 3))
             count = fits if reading else 0 if not named or not working else said if not fresh else int(max(y for y, _ in fresh) < rows - 4)
             hang = {} if not named or count < 1 else beads(turn, count, skip, now, cols, live) if reading else captions(turn, count, now, cols, big)
@@ -795,10 +778,10 @@ def selftest():
             os.kill(pid, signal.SIGKILL), os.waitpid(pid, 0), os.close(fd)  # not SIGTERM: it would wait for its last output to be read
     assert filled("<fill done/of>████</fill> <show now>……</show> <step 2>b</step> <step 3>c</step>", {"done": "1", "of": "2", "now": "✔"}) == "██<#444444>██</#444444> ✔  <working>b</working> <grey>c</grey>"
     assert filled("<fill done/of>██</fill><show x>·</show><step 1>a</step>", {}) == "<#444444>██</#444444>·<working>a</working>"  # before the command says anything
-    busy = lambda t, **more: {"n": 1, "end": None, "calls": [{"t": t, "end": None, "ok": None, "note": None, "draw": {"to": "x", "label": "y"}, "art": None, "vals": {}, "past": {}, "lines": [], **more}]}
+    busy = lambda t, **more: {"n": 1, "end": None, "calls": [{"t": t, "end": None, "ok": None, "note": None, "draw": {"to": "x", "label": "y"}, "art": None, "vals": {}, "past": {}, **more}]}
     assert filled("<tint s><grey>● a</grey></tint> <tint t>b</tint> <pick x>▁▄█</pick><pick n/of>○◑●</pick> <show m>……………</show>|", {"s": "red", "t": "nonsense", "x": "0.5", "n": "2", "of": "2", "m": "<green>✔ ok</green>"}) == "<red>● a</red> b ▄● <green>✔ ok</green> |"
     assert filled("<trend ms>┄┄┄┄</trend>", {}, {"ms": [1.0, 4.0, 2.0]}) == "▃█▅┄" and filled("<trend ms>┄┄</trend>", {}, {"ms": [9.0, 1.0, 4.0, 2.0]}) == "█▅"  # scaled to the tallest value it shows and filled("<trend ms>┄┄</trend>", {}) == "┄┄"
-    assert staged(busy(0, art=["a"]), 1) and staged(busy(0, lines=["a"]), LONG) and not staged(busy(0, lines=["a"]), 1) and not staged(busy(0), 99)  # at once with a picture, later with lines, never silent
+    assert staged(busy(0, art=["a"]), 1) and not staged(busy(0), 99) and not staged(busy(0, art=["a"], wait=1), 1)  # only with a picture, and not while the human is asked
     print("ok")
 
 

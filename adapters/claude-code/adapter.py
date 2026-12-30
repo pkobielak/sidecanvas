@@ -120,7 +120,7 @@ def selftest():
     finally:
         herdr.canvas_of = real
     assert ME in rules.instruct(H.extra) and "tool search" in rules.instruct(H.extra)
-    assert "Long commands:" in rules.instruct(H.extra) and "Long commands:" not in rules.instruct()  # only where a running command can be heard
+    assert "Long commands:" in rules.instruct(H.extra) and "Long commands:" not in rules.instruct()  # only where the viewer can show a command's picture
     print("ok")
 
 
