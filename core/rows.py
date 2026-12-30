@@ -375,7 +375,8 @@ def fold(ops):
             elif op == "stage":
                 stage = o["art"]  # the picture the agent drew for a command: it waits for the call that sends it values
             elif op == "live":
-                running = [c for c in calls.values() if c["end"] is None][-1:]  # the call that runs now
+                # the call that runs now: of the turn that runs, for a call an interrupted turn left open runs no more
+                running = [c for i, c in calls.items() if c["end"] is None and home[i] is turns[-1] and turns[-1]["end"] is None][-1:]
                 if running:
                     given(running[0], o["vals"])
                 elif stage:  # a command's first values can be here before the record of its call: they wait for it
@@ -540,9 +541,12 @@ def selftest():
             assert o["turns"][0]["calls"] == [] and o["model"] == "no namer" and o["now"] > 2
         finally:
             p.kill()
-    stage = fold([{"op": "stage", "art": ["<fill a/b>██</fill>"]}, {"op": "call", "id": 0, "t": 1}, {"op": "done", "id": 0, "t": 1, "ok": True},
+    stage = fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 9, "t": 0}, {"op": "turn", "n": 2, "t": 1},
+                  {"op": "stage", "art": ["<fill a/b>██</fill>"]}, {"op": "call", "id": 0, "t": 1}, {"op": "done", "id": 0, "t": 1, "ok": True},
                   {"op": "live", "vals": {"a": "1"}}, {"op": "call", "id": 1, "t": 1}, {"op": "live", "vals": {"a": "2"}}, {"op": "done", "id": 1, "t": 2, "ok": True},
-                  {"op": "live", "vals": {"a": "3"}}, {"op": "call", "id": 2, "t": 3}])[0][0]["calls"]
+                  {"op": "live", "vals": {"a": "3"}}, {"op": "call", "id": 2, "t": 3}])[0]
+    assert not stage[0]["calls"][0]["art"] and not stage[0]["calls"][0]["vals"]  # a call left open by an earlier turn takes nothing
+    stage = stage[1]["calls"]
     # a picture goes to the call that sends it values, not to a quick call before it; a value may be here before its call, or after its end
     assert not stage[0]["art"] and stage[1]["art"] and stage[1]["vals"] == {"a": "3"} and stage[1]["past"] == {"a": [1.0, 2.0, 3.0]} and not stage[2]["art"] and stage[2]["vals"] == {}
     print("ok")
