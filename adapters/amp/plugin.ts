@@ -103,7 +103,8 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 				const url = new URL(req.url)
 				const thread = (url.searchParams.get('t') ?? '').replace(/[^\w-]/g, '') // it becomes part of a file name
 				if (url.pathname !== '/ws') return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } })
-				return srv.upgrade(req, { data: { thread } }) ? undefined : new Response('not a websocket', { status: 400 })
+				// a page that names no thread gets no socket: subscribing it to nothing throws, and that ends the plugin
+				return thread && srv.upgrade(req, { data: { thread } }) ? undefined : new Response('not a websocket', { status: 400 })
 			},
 			// a WebSocket, not polling: requests from a page that polls keep a paused orb awake
 			websocket: {
@@ -366,6 +367,12 @@ for line in sys.stdin:
 	assert(real.page.url.includes('?t=T-selftest'), 'the Portal tab is opened on this thread')
 	const served = await fetch(real.page.url)
 	assert(served.ok && (await served.text()).includes('<title>Canvas</title>'), 'the page is served')
+	const let_in = await new Promise((done) => {
+		const nobody = new WebSocket(real.page.url.replace(/^http/, 'ws').replace(/\/\?t=.*/, '/ws'))
+		nobody.onopen = () => done(true)
+		nobody.onclose = nobody.onerror = () => done(false)
+	})
+	assert(!let_in && (await fetch(real.page.url)).ok, 'a page that names no thread gets no socket, and the plugin lives on')
 	assert(real.starts('a', 'Read', { path: 'README.md' }).action === 'allow' && real.starts('b', 'Read', { path: 'gone.md' }).action === 'allow', 'a tool call is let through')
 	real.starts('sub1', 'shell_command', { command: 'echo from a subagent' })
 	assert((await real.ends('sub1', 'shell_command', { output: 'x', exitCode: 0 })) === undefined, "a subagent's call is let through")
