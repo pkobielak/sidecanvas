@@ -104,20 +104,24 @@ def draw(msg):
     # a tab or no-break space counts as one column but is not printed: make it the space it was meant to be
     art = [re.sub("[\t\xa0]", " ", line) for line in str(msg.get("art") or "").splitlines()]
     art = [re.sub("</?(?:on-)?#[0-9a-fA-F]{6}>", lambda tag: tag[0].lower(), line) for line in art]  # the one spelling the viewers know
+    seen = [checks.filled(a, {}) for a in art]  # a command's picture is checked as it first shows: a list to pick from takes one character's room
     if len(art) > checks.ROWS:
         return said(f"NOT drawn: your drawing is {len(art)} rows tall but the canvas shows at most {checks.ROWS}. Make it shorter or split it into two drawings.")
-    widest, room = max([checks.wid(re.sub(checks.TAG, "", a)) for a in art] + [0]), scr.get("cols")
+    widest, room = max([checks.wid(re.sub(checks.TAG, "", a)) for a in seen] + [0]), scr.get("cols")
     if room and widest > room:  # a cut-off drawing is worse than a second try
         return said(f"NOT drawn: your drawing is {widest} columns wide but the canvas pane has {room} now. Redraw within {room} columns.")
     if redo is None and not re.fullmatch(r"[a-z][a-z-]{1,19}", form or ""):  # the choice of form has to be a conscious one
         return said("NOT drawn: say which form fits this content (the tool's form field). Choose by what the content is about:\n\n" + rules.FORMS)
-    if checks.only_list(art):  # as_is does not get past this one
+    if checks.only_list(seen):  # as_is does not get past this one
         return said("NOT drawn: this is a list of text lines, not a picture. Ask what the content is about and draw that form (they are listed in the CANVAS rules): parts and their states as a flow, timeline or map with the state marked on each part; amounts as bars. Place things by how they relate.")
-    loose = checks.loose_ends(art)
+    loose = checks.loose_ends(seen)
     if msg.get("as_is"):  # for a line that stands free on purpose, not for a box whose side misses its corner
         loose = [end for end in loose if "should meet" in end]
     if loose:
         return said("NOT drawn: some rows look miscounted, so lines do not meet.\n- " + "\n- ".join(loose[:4]) + "\nFix the spacing in those rows and draw again." + ("" if msg.get("as_is") else " If a free-standing line is intended, draw again with as_is set."))
+    if seen != art:  # a picture of a command's progress: it belongs to that call, not to the answer
+        store.append(canvas, {"op": "stage", "art": art, "t": time.time()})
+        return said("kept for your command: it shows on the command that prints `canvas: key=value` lines, while it runs. It has no drawing number.")
     ops = store.load(canvas)
     # the terminal viewer numbers turns by counting prompts; count them here too, it may not have recorded this turn yet
     turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [sum(e.get("kind") == "prompt" and "t" in e for e in store.load(canvas + "-events"))])
@@ -287,6 +291,8 @@ def selftest():
             assert drawn("╭──╮\n│ ab │\n╰──╯", as_is=True).startswith("NOT drawn: some rows")  # a broken box is never meant
             assert drawn("█", title="Again", redraw=1).startswith("redrawn: drawing 1") and drawn("█", redraw=99).startswith("NOT drawn: there is no drawing 99")
             assert load(cv)[-1]["title"] == "Again" and load(cv)[-1]["form"] == "flow" and handle("turn-end", {**s, "text": long}) == {}  # an answer with a drawing passes
+            assert drawn("<fill done/of>████</fill> <show now>…</show>").startswith("kept for your command") and load(cv)[-1]["op"] == "stage"  # a call's picture is no drawing
+            assert drawn("<pick load>" + "▁▂▃▄▅▆▇█" * 20 + "</pick>").startswith("kept")  # 160 characters to pick from take the room of one
             drawn("<working>… a</working> ━▶ b", title="Build")
             assert "still shows a part in progress" in handle("turn-end", {**s, "text": "ok"})["go_back"]
             calls = [handle("tool", {**s, "id": str(k), "phase": "end", "name": "Read", "ok": True, "output": "x"}) for k in range(5)]

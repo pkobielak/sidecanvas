@@ -4,7 +4,7 @@ import json, re, unicodedata
 from core.store import PR_URL, load
 
 COLORS = ("orange", "blue", "green", "purple", "cyan", "yellow", "pink", "grey", "white", "red")  # the names a drawing may use
-TAG = "</?(?:(?:on-)?(?:%s|#[0-9a-f]{6})|b|dim|grow|new|working|pulse)>" % "|".join(COLORS)  # anything else in angle brackets is text: List<str>, <html>
+TAG = "</?(?:(?:on-)?(?:%s|#[0-9a-f]{6})|b|dim|grow|new|working|pulse|(?:fill|pick) [\\w/]+|(?:show|tint|trend) \\w+|step \\d+|fill|pick|show|tint|trend|step)>" % "|".join(COLORS)  # anything else in angle brackets is text: List<str>, <html>
 ROWS = 45  # the tallest drawing a viewer shows
 
 
@@ -26,6 +26,50 @@ def wid(s):
 
 
 UP_OK, DOWN_OK = set("┴┼├┤╰╯└┘┻╋┣┫┗┛▼│┃"), set("┬┼├┤╭╮┌┐┳╋┣┫┏┓▲│┃")
+
+
+def filled(row, vals, past={}):
+    # a row of a command's picture with the values the command printed; past: the earlier values of each name, for <trend>
+    bare = lambda text: re.sub(TAG, "", text)
+
+    def num(key):
+        try:
+            return float(vals[key])
+        except (KeyError, ValueError):
+            return 0
+
+    def share(key):  # "done/of", or one value from 0 to 1
+        a, _, b = key.partition("/")
+        return min(1, max(0, num(a) / (num(b) or 1)))
+
+    def fill(m):  # as much of the bar as is done, the rest as its track
+        bar = bare(m.group(2))
+        n = round(share(m.group(1)) * len(bar))
+        return bar[:n] + "<#444444>" + bar[n:] + "</#444444>"
+
+    def show(m):  # the value where the agent left room for it, in a colour of its own if it brings one; until there is one, what the agent drew
+        value = vals.get(m.group(1))
+        return m.group(2) if value is None else value + " " * (wid(bare(m.group(2))) - wid(bare(value)))
+
+    def pick(m):  # one of the characters the agent listed
+        return bare(m.group(2))[round(share(m.group(1)) * (len(bare(m.group(2))) - 1)):][:1]
+
+    def trend(m):  # the newest values as a curve, as many as it has room for
+        seen = past.get(m.group(1), [])[-len(bare(m.group(2))):]
+        return "".join("▁▂▃▄▅▆▇█"[round(max(0, v) / (max(seen) or 1) * 7)] for v in seen) + bare(m.group(2))[len(seen):] if seen else m.group(2)
+
+    def tint(m):  # the look the value names: a colour, working, pulse, dim
+        look = vals.get(m.group(1), "")
+        return f"<{look}>{bare(m.group(2))}</{look}>" if re.fullmatch(r"[\w#-]+", look) and re.fullmatch(TAG, f"<{look}>") else m.group(2)
+
+    def step(m):  # waiting grey, running pulsing, done as the agent drew it
+        n = int(m.group(1))
+        at = num("step") if "step" in vals else num("done") + 1  # the step that runs now: said outright, or the one after the last done
+        return m.group(2) if at > n else f"<working>{bare(m.group(2))}</working>" if at == n else f"<grey>{bare(m.group(2))}</grey>"
+
+    for name, key, change in (("fill", r"[\w/]+", fill), ("show", r"\w+", show), ("pick", r"[\w/]+", pick), ("trend", r"\w+", trend), ("tint", r"\w+", tint), ("step", r"\d+", step)):
+        row = re.sub(rf"<{name} ({key})>(.*?)</{name}>", change, row)
+    return row
 
 
 def only_list(art):

@@ -26,6 +26,7 @@ class ClaudeCode(hookshape.Harness):
     queues = True
     draw_command = r'adapter\.py"? draw'
     extra = {
+        "long_calls": True,
         "tool_hint": ' (its name ends in __draw; if it is not among your tools, load it with a tool search for "sidecanvas draw")',
         "fallback": "Only if you have no such tool, this shell command does the same, with the drawing on stdin:\n"
                     f"python3 \"{ME}\" draw [--redraw <number>] --form <form> \"<title>\" <<'ART'\n<your drawing>\nART\n",
@@ -119,6 +120,7 @@ def selftest():
     finally:
         herdr.canvas_of = real
     assert ME in rules.instruct(H.extra) and "tool search" in rules.instruct(H.extra)
+    assert "Long commands:" in rules.instruct(H.extra) and "Long commands:" not in rules.instruct()  # only where a running command can be heard
     print("ok")
 
 

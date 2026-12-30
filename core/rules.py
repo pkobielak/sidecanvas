@@ -1,8 +1,9 @@
 """The text the model gets: the drawing rules, the line that rides on every prompt, and the draw tool's description.
 
-An adapter may add two things of its own to the rules (the `extra` of the rules message):
+An adapter may add three things of its own to the rules (the `extra` of the rules message):
   tool_hint   how the model finds the draw tool in this harness; it follows the words "the sidecanvas draw tool"
   fallback    lines that say how to draw when the tool is missing (a shell command of the adapter's), ending in a newline
+  long_calls  true where the canvas can read what a running command prints: the model is then told to draw a command's progress
 """
 from core.checks import ROWS
 
@@ -65,6 +66,8 @@ What you can draw with:
 - Motion: heavy lines shimmer by themselves. <working>…</working> pulses and means "being built now"; <pulse>…</pulse> pulses to draw the eye to anything else. <grow>████</grow> fills in from the left when the drawing appears. <new>…</new> flashes for a few seconds: wrap what changed when you send a drawing again.
 - Tags take no width, may nest (<blue><grow>███</grow></blue>) and must close on the row they open on."""
 PRESENT = "Anything with shape (tables, comparisons, flows, plans, option lists) goes ONLY on the canvas, drawn before the text that points at it by number. The text gives the verdict, reasoning, caveats and things to copy, and never repeats a drawing. Few words, no step lists. Choose each drawing's form by what the content is about (amounts: bars, time: timeline or trend, a share, a place: map, two measures: grid or plot, one number, a difference: versus, connections: flow) and name it as the drawing's form; boxes and tables are not the default, and the forms are not a menu: when a picture of the idea itself says it better, invent it. When building several parts, draw the architecture first with each part's state (grey ○ waiting, <working>…</working> in progress, green ✔ built) and redraw it (same drawing number) as parts get built."
+LONG_CALLS = """Long commands: before a command that may run longer than 8 seconds, draw a picture of its progress with the draw tool, and let the command change it while it runs. Mark each part that changes with a name the command sets: <fill done/of>████</fill> a bar that grows; <show now>…</show> the value itself, a text or an icon, colour tags allowed; <tint s3>● php</tint> the look the value names (red, working, dim); <pick load>▁▂▃▄▅▆▇█</pick> one of your characters, chosen by a value from 0 to 1, one character wide; <trend ms>┄┄┄┄</trend> the value's history as a curve; <step 2>…</step> grey, pulsing during step 2, then as drawn. The command prints `canvas: done=3 of=17 now=tests s3=red`, only on a change, unbuffered. Invent its look; it is favoured over plain printed lines.
+"""
 INSTRUCT = """CANVAS: a visual canvas pane sits beside this conversation, and you present on it. Treat every answer as a presentation: the canvas holds the slides, your text is the narration.
 Every prompt carries a CANVAS line saying whether the canvas is on and how wide it is. When it says off, ignore everything below and give complete text answers.
 What goes where:
@@ -81,7 +84,7 @@ A box's text may start with one emoji; an emoji takes exactly 2 columns. Alignme
 Drawing answers with the drawing's number; use that number in your text.
 Minimal prose on the canvas, maximum picture: carry meaning with size, position, fills, connections, colour and motion, and keep each element to a few words. A list of sentences or a numbered step list is prose, not a drawing; do not put one on the canvas.
 While building: when a request means building or changing several parts, draw the architecture BEFORE you start (form: build, or a map or timeline with states): the parts, how they connect, and each part's state by colour. grey ○ = not started, <working>…</working> around the part in progress (the canvas makes it pulse), green ✔ = built, red ✖ = failed, yellow ◐ = waiting on the human. No part may still show as in progress when your turn ends. Each time a part's state changes, send the same drawing again as a redraw of its number. It keeps its number and moves to the bottom of the canvas, so the human watches the structure fill in. Redraw any drawing whose content changes; make a new drawing only for new content. In a redraw, wrap what changed in <new>…</new>.
-
+{long_calls}
 """ + FORMS
 
 
@@ -99,7 +102,7 @@ DRAW_TOOL = {
 
 def instruct(extra=None):
     extra = extra if isinstance(extra, dict) else {}
-    return INSTRUCT.replace("{tool_hint}", str(extra.get("tool_hint") or "")).replace("{fallback}", str(extra.get("fallback") or ""))
+    return INSTRUCT.replace("{tool_hint}", str(extra.get("tool_hint") or "")).replace("{fallback}", str(extra.get("fallback") or "")).replace("{long_calls}", LONG_CALLS if extra.get("long_calls") else "")
 
 
 def canvas_line(cols):
