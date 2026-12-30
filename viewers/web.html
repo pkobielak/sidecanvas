@@ -89,6 +89,8 @@ function turn(t,isLast){
     h+='<div class="call '+st+'" style="--c:'+(tint(String(d.color))||'#bcbcbc')+'"><div class="lab"><u>'+(k?'┃':' ')+'</u>  '+esc(d.label)+'</div>'+
       '<div class="arr"><u>'+(edges.length==1?'━':k==0?'┏':k==edges.length-1?'┗':'┣')+'</u><span class="ln'+(st=='active'?' hv':'')+'">'+(st=='gone'?'╌╌╌╌╌╌':'━━━━━━')+'</span>'+
       '<span class="hd">'+(st=='fail'?'✖':'▶')+'</span> <span class="to">'+esc(d.to||'?')+'</span>  <span class="s">'+status+'</span></div></div>'
+    // a running command's own picture of its progress, with the values it sent so far
+    if(st=='active'&&Array.isArray(c.art))h+='<div class="pic"><pre>'+c.art.map(function(a){return row(String(a))}).join('\n')+'</pre></div>'
   })
   var plan=t.chain
   if(plan&&Array.isArray(plan.nodes)){

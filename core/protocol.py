@@ -124,7 +124,7 @@ def draw(msg):
         live = store.live_of(canvas)
         os.makedirs(os.path.dirname(live), 0o700, exist_ok=True)
         store.append(canvas, {"op": "stage", "art": art, "t": time.time()})
-        return said(f"kept for your command: it shows on that command while it runs, and has no drawing number. The command sets the values by appending lines to {live}, only on a change, like this: echo \"done=3 of=17 now=tests\" >> {live}")
+        return said(f"kept for your command: it shows on that command while it runs, and has no drawing number. The command sets the values by appending lines to {live}, only on a change, like this: echo \"done=3 of=17 now=tests\" >> {live} || true (a write that fails must not stop the command)")
     ops = store.load(canvas)
     # the terminal viewer numbers turns by counting prompts; count them here too, it may not have recorded this turn yet
     turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [sum(e.get("kind") == "prompt" and "t" in e for e in store.load(canvas + "-events"))])

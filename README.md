@@ -23,7 +23,7 @@ sidecanvas opens a pane next to each Claude Code or Codex session in [herdr](htt
 - **One page per turn.** Each turn's drawings get the whole pane, and you page back through the session. A drawing that is redrawn in a later turn is copied to that turn's page, so earlier pages stay as they were (not in Amp).
 - **A lantern while it works.** Until there is a drawing, a turning lantern of particles holds the page. Each system a tool call reaches is a moon around it, work streams there and back, and the call's own words are the caption. It turns red when a call fails and amber while one waits for you, and its particles become the drawing (not in Amp).
 - **Named tool calls.** Each tool call shows as one short line: what it does and how it ended.
-- **Progress of long commands.** Before a command that may run long, the agent draws a picture of its progress, and the command fills it in while it runs: bars, values, colours, a curve. The picture shows on that call and the other calls move down. Beside Claude Code, Codex and opencode, on a page that has no drawing yet.
+- **Progress of long commands.** Before a command that may run long, the agent draws a picture of its progress, and the command fills it in while it runs: bars, values, colours, a curve. The picture shows on that call and the other calls move down; on a page that has a drawing it shows under the drawing, where there is room.
 - **Pull requests in view.** A pull request opened in the session is pinned to a bar with its status and checks (not in Amp).
 
 ## Install

@@ -20,7 +20,7 @@ import importlib.util, json, os, re, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from core.checks import wid
+from core.checks import filled, wid
 from core.store import PR_URL, append, clip, live_of, load, screen
 
 BATCH = 20  # events the namer gets in one request: 40 took it up to 22 s, and after 30 s it is given up
@@ -429,6 +429,8 @@ def feed(canvas, adapter=None):
         if now != size:
             size = now
             turns, lat, named_by, miss, _ = fold(load(canvas))
+            for call in [c for turn in turns for c in turn["calls"] if c["art"]]:
+                call["art"] = [filled(row, call["vals"], call["past"]) for row in call["art"]]  # a command's picture, as it stands now
             # shortcut: the whole session each time; send only the turns that changed once sessions grow past a few hundred drawings
             sys.stdout.write(json.dumps({"turns": turns, "lat": lat[-200:], "model": named_by, "miss": miss, "now": time.time()}, ensure_ascii=False) + "\n")
             sys.stdout.flush()

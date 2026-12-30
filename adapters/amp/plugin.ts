@@ -17,7 +17,7 @@
 // - A Task subagent's tool calls arrive as the thread's own; they are told apart by the thread's messages and get no row.
 // - The switch is the message "canvas off" or "canvas on". There is no pull request bar.
 import type { PluginAPI } from '@ampcode/plugin'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -43,7 +43,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	const dir = amp.system.cacheDirectory
 	mkdirSync(dir, { recursive: true })
 	const where = (thread: string) => ({ session: thread, dir, adapter: 'amp' })
-	const brief = core('rules', { extra: { tool_hint: ' (its name ends in __draw)' } })
+	const brief = core('rules', { extra: { tool_hint: ' (its name ends in __draw)', long_calls: true } })
 	if (!brief.tool) return amp.logger.log('sidecanvas: the core did not answer (is python3 here?), the canvas stays off')
 	const page = readFileSync(join(ROOT, 'viewers/web.html'), 'utf8')
 
@@ -406,11 +406,23 @@ for line in sys.stdin:
 	await Bun.sleep(100)
 	assert((await real.turn('narrower')).message.content.startsWith('CANVAS on, 72 columns'), 'a page that changes its width says so')
 	real.end('narrower', '', 'cancelled')
-	const state = await real.shows('every turn ended', (turns) => turns.length === 5 && turns.every((t) => t.end) && turns[2].calls.length === 0)
+	// a command's progress: the picture is kept for its call, the command writes its values to the file the tool named, and the page gets it filled in
+	await real.turn('slow')
+	const kept = await real.draw({ form: 'bars', title: 'Progress', art: '<fill done/of>████</fill> <show now>…</show>' })
+	assert(kept.startsWith('kept for your command'), 'a picture of a command\'s progress is kept for that command')
+	real.starts('h', 'shell_command', { command: 'sh slow.sh' })
+	appendFileSync(kept.match(/>> (\S+)/)![1], 'done=2 of=4 now=two\n')
+	await real.shows('the picture on its call, filled in', (turns) => turns[5].calls.some((c: any) => c.end === null && c.art?.[0].startsWith('██<#444444>██</#444444> two')))
+	await real.ends('h', 'shell_command', { output: 'x', exitCode: 0 })
+	real.end('slow', '', 'cancelled')
+	const state = await real.shows('every turn ended', (turns) => turns.length === 6 && turns.every((t) => t.end) && turns[2].calls.length === 0)
 	assert(real.page.seen.findLast((m) => 'off' in m).off === false && state.model === (process.env.CANVAS_MODEL ?? 'haiku') && state.lat.length > 0, 'the page knows who named the rows and how fast')
 	console.log('ok', real.page.url)
 	if (process.argv[3] !== 'keep') process.exit(0)
 	await real.turn('look')
 	real.starts('k', 'Read', { path: 'a file that is being read right now' })
 	await real.draw({ form: 'build', title: 'To look at', art: '<green>✔ parser</green> ━━▶ <working>… client</working> ━━▶ <grey>○ tests</grey>' })
+	const live = (await real.draw({ form: 'bars', title: 'Progress', art: '<tint s1>● parse</tint>  <tint s2>● build</tint>  <tint s3>● test</tint>\n<blue><fill done/of>████████████████████████</fill></blue> <show done>0</show> of 3   <pick done/of>○◔◑◕●</pick>' })).match(/>> (\S+)/)![1]
+	real.starts('l', 'shell_command', { command: 'a command that reports its progress' })
+	appendFileSync(live, 'done=1 of=3 s1=green s2=working s3=grey\n')
 }
