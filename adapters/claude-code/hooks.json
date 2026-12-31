@@ -45,7 +45,7 @@
         ]
       },
       {
-        "matcher": "mcp__plugin_sidecanvas_canvas__draw",
+        "matcher": "mcp__plugin_sidecanvas_canvas__(draw|progress)",
         "hooks": [
           {
             "type": "command",

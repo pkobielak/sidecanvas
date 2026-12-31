@@ -15,7 +15,7 @@ Every message except `rules` names its session:
 
   rules      when the adapter is ready to brief the model (its call: at session start, after compaction, with a first prompt)
              in:  extra, optional: the adapter's own lines, see core/rules.py
-             out: text (the drawing rules), tool (the draw tool: name, description, inputSchema)
+             out: text (the drawing rules), tool (the draw tool: name, description, inputSchema), and progress (the tool for a command's progress, where extra.long_calls)
   screen     when the adapter's screen comes up, goes down or changes width
              in:  up, cols (the room a drawing has), pid (optional: the screen counts as up only while that process lives)
   prompt     the human sent a prompt
@@ -54,7 +54,8 @@ from core import checks, rules, store
 
 
 def rules_(msg):
-    return {"text": rules.instruct(msg.get("extra")), "tool": rules.DRAW_TOOL}
+    extra = msg.get("extra") if isinstance(msg.get("extra"), dict) else {}
+    return {"text": rules.instruct(extra), "tool": rules.DRAW_TOOL, **({"progress": rules.PROGRESS_TOOL} if extra.get("long_calls") else {})}
 
 
 def screen(msg):
@@ -116,7 +117,7 @@ def draw(msg):
     if form == "progress" and not mine:  # the how, said at the moment it is needed
         return said("NOT drawn: a progress picture needs parts that the command changes while it runs, so do not run the command yet. Mark each with a name the command sets, for example:\n"
                     "  <fill done/of>████████████</fill> <show now>starting</show>\n  <step 1>● install</step> ━▶ <step 2>● build</step> ━▶ <step 3>● test</step>\n"
-                    "Draw it again now with such marks (also tint, pick, trend), before the command. The answer then names the file your command appends its values to, like: done=3 of=17 now=build step=2")
+                    "Send it again now with such marks (also tint, pick, trend), before the command. The answer then names the file your command appends its values to, like: done=3 of=17 now=build step=2")
     if not mine and checks.only_list(seen):  # as_is does not get past this one
         return said("NOT drawn: this is a list of text lines, not a picture. Ask what the content is about and draw that form (they are listed in the CANVAS rules): parts and their states as a flow, timeline or map with the state marked on each part; amounts as bars. Place things by how they relate.")
     loose = checks.loose_ends(seen)
@@ -179,7 +180,12 @@ def turn_end(msg):
     return {}
 
 
-MESSAGES = {"rules": rules_, "screen": screen, "prompt": prompt, "draw": draw, "tool": tool, "turn-end": turn_end}
+def progress(msg):
+    # a command's picture has a tool of its own, so that its name says what is asked; it is the draw tool with the form fixed
+    return draw({**msg, "form": "progress", "title": "", "redraw": None})
+
+
+MESSAGES = {"rules": rules_, "screen": screen, "prompt": prompt, "draw": draw, "progress": progress, "tool": tool, "turn-end": turn_end}
 
 
 def handle(name, msg):
@@ -187,7 +193,7 @@ def handle(name, msg):
         return MESSAGES[name](msg if isinstance(msg, dict) else {})
     except Exception as e:
         store.log_error()
-        return {"ok": False, "text": f"NOT drawn: {type(e).__name__}: {e}"} if name == "draw" else {}  # the model must hear that nothing was drawn
+        return {"ok": False, "text": f"NOT drawn: {type(e).__name__}: {e}"} if name in ("draw", "progress") else {}  # the model must hear that nothing was drawn
 
 
 def serve_mcp(session_of, core=handle):
@@ -205,15 +211,15 @@ def serve_mcp(session_of, core=handle):
         if method == "initialize":
             result = {"protocolVersion": params.get("protocolVersion", "2024-11-05"), "capabilities": {"tools": {}}, "serverInfo": {"name": "sidecanvas", "version": "0"}}
         elif method == "tools/list":
-            result = {"tools": [rules.DRAW_TOOL]}
-        elif method == "tools/call" and params.get("name") == "draw":
+            result = {"tools": [rules.DRAW_TOOL, rules.PROGRESS_TOOL]}
+        elif method == "tools/call" and params.get("name") in ("draw", "progress"):
             a = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
             try:
                 where = session_of(params.get("_meta") or {})
             except Exception:
                 store.log_error()
                 where = None
-            said = core("draw", {**a, **where}) if where else {"text": "NOT drawn: the canvas is off. Put this content in your text answer instead."}
+            said = core(params["name"], {**a, **where}) if where else {"text": "NOT drawn: the canvas is off. Put this content in your text answer instead."}
             result = {"content": [{"type": "text", "text": said.get("text", "")}], "isError": not said.get("ok")}
         elif method == "tools/call":
             result, error = None, {"code": -32602, "message": f"unknown tool {params.get('name')}"}
@@ -300,6 +306,8 @@ def selftest():
             assert load(cv)[-1]["title"] == "Again" and load(cv)[-1]["form"] == "flow" and handle("turn-end", {**s, "text": long}) == {}  # an answer with a drawing passes
             assert drawn("<fill done/of>████</fill> <show now>…</show>").startswith("kept for your command") and load(cv)[-1]["op"] == "stage"  # a call's picture is no drawing
             assert drawn("… building\n████", form="progress").startswith("NOT drawn: a progress picture needs parts") and drawn("<step 1>● build</step>", form="progress").startswith("kept")  # the how, said at the moment it is needed
+            kept = lambda art: handle("progress", {**s, "art": art})["text"]  # the tool of its own for a command's picture
+            assert kept("<fill a/b>██</fill> <show now>…</show>").startswith("kept for your command") and load(cv)[-1]["op"] == "stage" and kept("… building").startswith("NOT drawn: a progress picture needs parts")
             rows = "\n".join(f"<tint s{k}>● site {k}</tint> ┃ <fill m{k}/top>████</fill>" for k in range(4))
             assert drawn(rows).startswith("kept") and drawn("\n".join(f"● site {k} ████" for k in range(4))).startswith("NOT drawn: this is a list")  # rows with a dot each are fine for progress, not for an answer
             assert drawn("╭──╮\n│ <show a>ab</show> │\n╰──╯").startswith("NOT drawn: some rows")  # a broken box is still refused
@@ -359,7 +367,8 @@ def selftest():
                 serve_mcp(lambda meta: s)
             said = [json.loads(x) for x in said.getvalue().splitlines()]
             assert [x.get("error", {}).get("code") for x in said] == [-32602, -32602, None, None] and load(cv)[-1]["title"] == ""
-            assert said[2]["result"]["isError"] is False and said[3]["result"]["tools"][0]["name"] == "draw"
+            assert handle("rules", {"extra": {"long_calls": True}})["progress"]["name"] == "progress" and "progress" not in handle("rules", {})
+            assert said[2]["result"]["isError"] is False and [t["name"] for t in said[3]["result"]["tools"]] == ["draw", "progress"]
             sys.stdin, said = io.StringIO(json.dumps(asked[2]) + "\n"), io.StringIO()
             with contextlib.redirect_stdout(said):
                 serve_mcp(lambda meta: None)  # the adapter cannot tell whose call it is
