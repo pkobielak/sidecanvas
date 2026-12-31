@@ -18,6 +18,8 @@ import { join } from 'node:path'
 import { DIR, ROOT, canvasOf, python, small, type Core } from './shared.ts'
 
 const DRAW = 'sidecanvas_draw'
+const PROGRESS = 'sidecanvas_progress'
+const OURS = [DRAW, PROGRESS] // the canvas's own calls: they show as pictures, not as rows
 const PATIENCE = 2500 // ms a session's first prompt waits for its panel to say how wide it is
 
 const alive = (pid: number) => {
@@ -64,7 +66,7 @@ export const adapter = (core: Core = python, dir = DIR) => ({
 			if (line) e.metadata = { ...e.metadata, sidecanvas: line }
 		})
 		await ctx.session.hook('context', (e: any) => {
-			if (!known(e.sessionID)) return void delete e.tools[DRAW]
+			if (!known(e.sessionID)) return void OURS.forEach((name) => delete e.tools[name])
 			e.system.push(part(brief.text))
 			for (const m of e.messages) if (m.metadata?.sidecanvas) m.content = [...parts(m.content), part(m.metadata.sidecanvas)]
 		})
@@ -81,27 +83,28 @@ export const adapter = (core: Core = python, dir = DIR) => ({
 		const call = (e: any) => ({ ...where(e.sessionID), id: e.id, name: e.tool })
 		await ctx.tool.hook('execute.before', (e: any) => {
 			// not waited for: the tool must not start later because of the canvas
-			if (e.tool !== DRAW && known(e.sessionID)) void core('tool', { ...call(e), phase: 'start', input: e.input, long: e.tool === 'question' })
+			if (!OURS.includes(e.tool) && known(e.sessionID)) void core('tool', { ...call(e), phase: 'start', input: e.input, long: e.tool === 'question' })
 		})
 		await ctx.tool.hook('execute.after', async (e: any) => {
 			if (!known(e.sessionID)) return
 			const done = e.status === 'completed'
 			const ok = done && !(e.result.metadata?.exit > 0) // a shell command that failed is still "completed"
 			const output = done ? textOf(e.result.content) : e.error.message
-			const note = (await core('tool', { ...call(e), phase: 'end', ok, output, command: e.input?.command, own: e.tool === DRAW })).context
+			const note = (await core('tool', { ...call(e), phase: 'end', ok, output, command: e.input?.command, own: OURS.includes(e.tool) })).context
 			if (note && done) e.result = { ...e.result, content: [...parts(e.result.content), part(note)] }
 		})
-		await ctx.tool.transform((editor: any) =>
+		const offer = (editor: any, name: string, tool: any) =>
+			tool &&
 			editor.add({
-				name: 'draw',
-				description: brief.tool.description,
-				input: brief.tool.inputSchema,
+				name,
+				description: tool.description,
+				input: tool.inputSchema,
 				options: { namespace: 'sidecanvas', codemode: false },
 				execute: async (input: any, at: any) => ({
-					content: (await core('draw', { ...input, ...where(at.sessionID) })).text ?? 'NOT drawn: the canvas did not answer. Put this content in your text answer instead.',
+					content: (await core(name, { ...input, ...where(at.sessionID) })).text ?? 'NOT drawn: the canvas did not answer. Put this content in your text answer instead.',
 				}),
-			}),
-		)
+			})
+		await ctx.tool.transform((editor: any) => (offer(editor, 'progress', brief.progress), offer(editor, 'draw', brief.tool)))
 
 		const stop = new AbortController()
 		void (async () => {
@@ -137,12 +140,12 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 		const sent: any[] = []
 		const events: any[] = []
 		let wake = () => {}
-		let tool: any
+		let tool: any, progress: any
 		let said = ''
 		const hook = async (name: string, handler: Function) => void (on[name] = handler)
 		const stop = await adapter(core, dir).setup({
 			session: { hook, get: async () => ({ parentID }), context: async () => [{ type: 'user', text: 'x' }, { type: 'assistant', content: [{ type: 'reasoning', text: 'hm' }, { type: 'text', text: said }] }], synthetic: async (m: any) => sent.push(m) },
-			tool: { hook, transform: async (edit: Function) => edit({ add: (t: any) => (tool = t) }) },
+			tool: { hook, transform: async (edit: Function) => edit({ add: (t: any) => (t.name === 'draw' ? (tool = t) : (progress = t)) }) },
 			event: {
 				async *subscribe({ signal }: any) {
 					while (!signal.aborted) {
@@ -153,14 +156,14 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 			},
 		})
 		return {
-			tool, sent, stop: stop as () => void,
+			tool, progress: () => progress, sent, stop: stop as () => void,
 			prompt: async (sessionID: string, text: string) => {
 				const e: any = { sessionID, prompt: { text } }
 				await on.prompt(e)
 				return e.metadata
 			},
 			request: (sessionID: string, metadata: any) => {
-				const e: any = { sessionID, system: [], tools: { [DRAW]: {}, read: {} }, messages: [{ role: 'user', metadata, content: [{ type: 'text', text: 'hello' }] }, { role: 'assistant', content: [] }] }
+				const e: any = { sessionID, system: [], tools: { [DRAW]: {}, [PROGRESS]: {}, read: {} }, messages: [{ role: 'user', metadata, content: [{ type: 'text', text: 'hello' }] }, { role: 'assistant', content: [] }] }
 				on.context(e)
 				return e
 			},
@@ -214,7 +217,7 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	let since = Date.now()
 	assert((await real.prompt('nobody', 'hello')) === undefined && Date.now() - since < 1000, 'without a terminal a prompt does not wait')
 	const bare = real.request('nobody', undefined)
-	assert(!bare.tools[DRAW] && bare.tools.read && bare.system.length === 0, 'a session without a panel gets no rules and no draw tool')
+	assert(!bare.tools[DRAW] && !bare.tools[PROGRESS] && bare.tools.read && bare.system.length === 0, 'a session without a panel gets no rules and no tool of the canvas')
 	await real.idle('nobody', long)
 	assert(real.sent.length === 0 && !existsSync(canvasOf('nobody', dir) + '-events'), 'and nothing of it is recorded')
 	writeFileSync(join(dir, 'tui-' + process.pid), '')
@@ -238,6 +241,7 @@ if (import.meta.main && process.argv[2] === 'selftest') {
 	assert(real.sent.length === 1, 'a long answer with shape and no drawing goes back, once')
 	await real.prompt('s', 'again')
 	assert((await real.tool.execute({ form: 'flow', title: 'Two', art: 'A ━▶ B', session: 'elsewhere' }, { sessionID: 's' })).content.startsWith('drawn as drawing 1'), 'a drawing is drawn, in this session whatever the model sends')
+	assert((await real.progress().execute({ art: '<fill done/of>████</fill>' }, { sessionID: 's' })).content.startsWith('kept for your command') && scripted.progress() === undefined, "a command's picture has a tool of its own, where the core hands one out")
 	await real.idle('s', long)
 	assert(real.sent.length === 1, 'an answer with a drawing passes')
 	await real.prompt('s', 'stop me')

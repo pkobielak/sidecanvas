@@ -87,6 +87,7 @@ def selftest():
     core = lambda name, msg: said.append((name, msg)) or {"text": "drawn"}
     run = lambda event, ev: hookshape.run(H, event, {"transcript_path": "/d/s.jsonl", **ev}, core)
     assert run("tool-start", {"tool_name": "mcp__plugin_sidecanvas_canvas__draw"}) is None and said == []  # its own draw call leaves no row
+    assert run("tool-start", {"tool_name": "mcp__plugin_sidecanvas_canvas__progress"}) is None and said == []  # nor does a command's picture
     run("tool-start", {"tool_name": "Bash", "tool_input": {"command": f'python3 "{ME}" draw --form bars "t"'}})
     assert said == []  # nor does the shell draw command
     run("tool-start", {"tool_name": "AskUserQuestion", "tool_use_id": "t1", "tool_input": {"q": 1}})

@@ -43,7 +43,7 @@ class Harness:
 
     def own(self, ev):  # the canvas's own draw call: it shows up as a picture, not as a row
         tool, command = str(ev.get("tool_name")), str((ev.get("tool_input") or {}).get("command"))
-        return tool.endswith("canvas__draw") or bool(self.draw_command and re.search(self.draw_command, command))
+        return tool.endswith(("canvas__draw", "canvas__progress")) or bool(self.draw_command and re.search(self.draw_command, command))
 
 
 def session(h, ev):

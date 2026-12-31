@@ -26,6 +26,8 @@ const COLS = 84 // a drawing's room until the page has said how wide it is
 const PORT = 4747
 const MARK = '[sidecanvas] '
 const DRAW = 'sidecanvas__draw'
+const PROGRESS = 'sidecanvas__progress'
+const OURS = [DRAW, PROGRESS] // the canvas's own calls: they show as pictures, not as rows
 const SWITCH = /^\s*\/?canvas\s+(on|off)\s*$/i
 
 type Core = (message: string, msg: object) => any
@@ -216,7 +218,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 	amp.on('tool.call', (event, ctx) => {
 		const thread = event.thread.id
 		// not waited for: the tool must not start later because of the canvas
-		if (event.tool !== DRAW && watched(thread)) own(event.toolUseID, ctx).then((yes) => yes && core('tool', { ...where(thread), id: event.toolUseID, phase: 'start', name: event.tool, input: event.input }))
+		if (!OURS.includes(event.tool) && watched(thread)) own(event.toolUseID, ctx).then((yes) => yes && core('tool', { ...where(thread), id: event.toolUseID, phase: 'start', name: event.tool, input: event.input }))
 		return { action: 'allow' }
 	})
 	const owed = new Map<string, string>()
@@ -227,7 +229,7 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 		mine.delete(event.toolUseID)
 		if (!yes) return
 		const ok = event.status === 'done' && !(Number((event.output as any)?.exitCode) > 0) // a shell command that failed is still "done" to Amp
-		const said = core('tool', { ...where(thread), id: event.toolUseID, phase: 'end', name: event.tool, ok, output: event.output ?? event.error, own: event.tool === DRAW })
+		const said = core('tool', { ...where(thread), id: event.toolUseID, phase: 'end', name: event.tool, ok, output: event.output ?? event.error, own: OURS.includes(event.tool) })
 		// the reminder to update a drawing that went stale rides on the next result that carries text: plain, or a shell's {output}
 		const note = said.context ?? owed.get(thread)
 		if (!note) return
@@ -238,17 +240,21 @@ export default function sidecanvas(amp: PluginAPI, core: Core = python) {
 		return { status: 'done', output: typeof out === 'string' ? text + '\n\n' + note : { ...out, output: text + '\n\n' + note } }
 	})
 
-	amp.registerTool({
-		name: DRAW,
-		title: 'Draw on the canvas',
-		defer: false,
-		description: brief.tool.description,
-		inputSchema: brief.tool.inputSchema,
-		async execute(input, ctx) {
-			const said = core('draw', { ...input, ...where(ctx.thread.id) }).text
-			return said ?? 'NOT drawn: the canvas did not answer. Put this content in your text answer instead.'
-		},
-	})
+	const offer = (name: string, title: string, message: string, tool: any) =>
+		tool &&
+		amp.registerTool({
+			name,
+			title,
+			defer: false,
+			description: tool.description,
+			inputSchema: tool.inputSchema,
+			async execute(input, ctx) {
+				const said = core(message, { ...input, ...where(ctx.thread.id) }).text
+				return said ?? 'NOT drawn: the canvas did not answer. Put this content in your text answer instead.'
+			},
+		})
+	offer(DRAW, 'Draw on the canvas', 'draw', brief.tool)
+	offer(PROGRESS, "Show a command's progress", 'progress', brief.progress)
 }
 
 if (import.meta.main && process.argv[2] === 'selftest') {
@@ -280,7 +286,7 @@ for line in sys.stdin:
 	const load = (thread: string, core?: Core) => {
 		const on: Record<string, Function> = {}
 		const page = { url: '', seen: [] as any[], ws: undefined as WebSocket | undefined }
-		let draw: any
+		let draw: any, progress: any
 		const perform = async (a: any) => {
 			page.url = a.args.url
 			if (page.ws) return
@@ -295,7 +301,7 @@ for line in sys.stdin:
 			logger: { log: console.log },
 			on: (name: string, handler: Function) => (on[name] = handler),
 			onDispose() {},
-			registerTool: (definition: any) => (draw = definition),
+			registerTool: (definition: any) => (definition.name === DRAW ? (draw = definition) : (progress = definition)),
 		} as any, core)
 		const call = (toolUseID: string, tool: string, input: object) => (toolUseID.startsWith('sub') || asked.push(toolUseID), { thread: ctx.thread, toolUseID, tool, input })
 		return {
@@ -304,6 +310,8 @@ for line in sys.stdin:
 			end: (message: string, said: string, status = 'done') => on['agent.end']({ thread: ctx.thread, message, status, messages: [{ role: 'assistant', content: [{ type: 'text', text: said }] }] }),
 			draw: (input: object) => draw.execute(input, ctx),
 			tool: () => draw,
+			progress: (input: object) => progress.execute(input, ctx),
+			tools: () => [draw, progress].map((t) => t?.name),
 			starts: (id: string, tool: string, input: object) => on['tool.call'](call(id, tool, input), ctx),
 			ends: (id: string, tool: string, output: unknown, status = 'done') => on['tool.result']({ ...call(id, tool, {}), status, output }, ctx),
 			// what the page shows, once it shows what is asked for
@@ -389,6 +397,8 @@ for line in sys.stdin:
 	assert((await real.draw({ form: 'flow', title: 'Two boxes', art: '- one\n- two\n- three' })).startsWith('NOT drawn'), 'a list is refused by the core')
 	const art = '╭────────╮ asks  ╭────────╮\n│ <blue>client</blue> │━━━━━━▶│ <working>server</working> │\n╰────────╯       ╰────────╯\n<grow>████████</grow> 📄 <on-green> ok </on-green> <new>changed</new>'
 	assert((await real.draw({ form: 'flow', title: 'Two boxes', art, session: 'elsewhere', dir: '/tmp' })).startsWith('drawn as drawing 1'), 'a drawing is drawn, in this thread whatever the model sends')
+	assert(String(real.tools()) === String([DRAW, PROGRESS]) && String(scripted.tools()) === String([DRAW, undefined]), 'a core that hands out the progress tool gets it registered')
+	assert((await real.progress({ art: '<fill done/of>████</fill> <show now>…</show>' })).startsWith('kept for your command') && (await real.progress({ art: '… building' })).startsWith('NOT drawn: a progress picture'), "a command's picture has a tool of its own")
 	real.starts('d', DRAW, {})
 	for (let k = 0; k < 5; k++) assert((await real.ends('d' + k, DRAW, { drawn: true })) === undefined, 'a result that is not text carries no reminder')
 	const reminded = (await real.ends('e', 'shell_command', { output: 'text', exitCode: 0 })).output
