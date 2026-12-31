@@ -113,6 +113,10 @@ def draw(msg):
     if redo is None and not re.fullmatch(r"[a-z][a-z-]{1,19}", form or ""):  # the choice of form has to be a conscious one
         return said("NOT drawn: say which form fits this content (the tool's form field). Choose by what the content is about:\n\n" + rules.FORMS)
     mine = seen != art  # a picture of a command's progress: a row for each part is its natural shape, and it must not cost a second try
+    if form == "progress" and not mine:  # the how, said at the moment it is needed
+        return said("NOT drawn: a progress picture needs parts that the command changes while it runs, so do not run the command yet. Mark each with a name the command sets, for example:\n"
+                    "  <fill done/of>████████████</fill> <show now>starting</show>\n  <step 1>● install</step> ━▶ <step 2>● build</step> ━▶ <step 3>● test</step>\n"
+                    "Draw it again now with such marks (also tint, pick, trend), before the command. The answer then names the file your command appends its values to, like: done=3 of=17 now=build step=2")
     if not mine and checks.only_list(seen):  # as_is does not get past this one
         return said("NOT drawn: this is a list of text lines, not a picture. Ask what the content is about and draw that form (they are listed in the CANVAS rules): parts and their states as a flow, timeline or map with the state marked on each part; amounts as bars. Place things by how they relate.")
     loose = checks.loose_ends(seen)
@@ -124,7 +128,7 @@ def draw(msg):
         live = store.live_of(canvas)
         os.makedirs(os.path.dirname(live), 0o700, exist_ok=True)
         store.append(canvas, {"op": "stage", "art": art, "t": time.time()})
-        return said(f"kept for your command: it shows on that command while it runs, and has no drawing number. The command sets the values by appending lines to {live}, only on a change, like this: echo \"done=3 of=17 now=tests\" >> {live} || true (a write that fails must not stop the command)")
+        return said(f"kept for your command: it shows on that command while it runs, and has no drawing number. The command sets the values by appending lines to {live}, only on a change, like this: echo \"done=3 of=17 now=tests\" >> {live} || true (a write that fails must not stop the command). The file is the canvas's own, outside the project: writing it changes nothing you were asked to leave alone.")
     ops = store.load(canvas)
     # the terminal viewer numbers turns by counting prompts; count them here too, it may not have recorded this turn yet
     turn = max([o.get("n", 0) for o in ops if o.get("op") == "turn"] + [sum(e.get("kind") == "prompt" and "t" in e for e in store.load(canvas + "-events"))])
@@ -295,6 +299,7 @@ def selftest():
             assert drawn("█", title="Again", redraw=1).startswith("redrawn: drawing 1") and drawn("█", redraw=99).startswith("NOT drawn: there is no drawing 99")
             assert load(cv)[-1]["title"] == "Again" and load(cv)[-1]["form"] == "flow" and handle("turn-end", {**s, "text": long}) == {}  # an answer with a drawing passes
             assert drawn("<fill done/of>████</fill> <show now>…</show>").startswith("kept for your command") and load(cv)[-1]["op"] == "stage"  # a call's picture is no drawing
+            assert drawn("… building\n████", form="progress").startswith("NOT drawn: a progress picture needs parts") and drawn("<step 1>● build</step>", form="progress").startswith("kept")  # the how, said at the moment it is needed
             rows = "\n".join(f"<tint s{k}>● site {k}</tint> ┃ <fill m{k}/top>████</fill>" for k in range(4))
             assert drawn(rows).startswith("kept") and drawn("\n".join(f"● site {k} ████" for k in range(4))).startswith("NOT drawn: this is a list")  # rows with a dot each are fine for progress, not for an answer
             assert drawn("╭──╮\n│ <show a>ab</show> │\n╰──╯").startswith("NOT drawn: some rows")  # a broken box is still refused
