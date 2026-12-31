@@ -16,7 +16,7 @@ it as namer.py in its folder:
                            state is a dict that lives as long as the process.
 Without a namer the canvas shows drawings only.
 """
-import importlib.util, json, os, re, subprocess, sys, tempfile, threading, time
+import glob, importlib.util, json, os, re, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -324,10 +324,58 @@ def render_loop(canvas, events, worker=None):
                 asks or append(canvas, mark)
 
 
+def outputs(session):
+    # the folder Claude Code keeps the output of this session's running commands in; None while there is no telling.
+    # shortcut: not documented, and Claude Code only; if it moves, a long command without a picture shows no lines. A session
+    # that has a folder of its own from an earlier process, and now runs in a process another session started, shows none either.
+    own = glob.glob(f"/tmp/claude-{os.getuid()}/*/{session}/tasks")
+    if own:
+        return own[0]
+    # after /clear the session has a new name and the folder keeps the old one: the file its process holds open tells
+    for path in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+        try:
+            with open(path) as f:
+                who = json.load(f)
+            if who.get("sessionId") == session:
+                held = subprocess.run(["lsof", "-a", "-p", str(int(who["pid"])), "-Fn"], capture_output=True, text=True, timeout=5).stdout
+                return (re.search(r"^n(/.*/tasks)/[^/\n]+\.output$", held, re.M) or [None, None])[1]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def printed(folder, seen):
+    # the lines that running commands have printed into the files of that folder since the last look; seen: how far each is read
+    lines = []
+    for path in glob.glob(os.path.join(folder, "*.output")):
+        try:
+            with open(path, "rb") as f:
+                at = os.fstat(f.fileno())
+                # a file that is new here: its end if a command still writes it, nothing of what an earlier one left
+                pos = seen.get(path, max(0, at.st_size - 4096) if time.time() - at.st_mtime < 10 else at.st_size)
+                pos = pos if pos <= at.st_size else 0
+                f.seek(pos)
+                whole = f.read().rpartition(b"\n")[0]  # half a line waits for its end
+        except OSError:
+            continue
+        seen[path] = pos + (len(whole) + 1 if whole else 0)
+        lines += [clip(line, 200) for line in whole.decode(errors="replace").splitlines() if line.strip()]
+    return lines
+
+
 def watch(canvas):
     # the progress values a running command appends to the session's own file (the draw tool told it where), as they come
     path, pos = live_of(canvas), None
+    folder, seen, tried = None, {}, 0
     while True:
+        # and what a command prints, for one the agent drew no picture for. Lines of a background command land on the call that runs now.
+        try:
+            if not folder and time.time() - tried > 3 and time.time() - os.path.getmtime(canvas) < 10:  # looked for while the session works
+                folder, tried = outputs(os.path.basename(canvas)[:-len(".canvas")]), time.time()
+            lines = printed(folder, seen) if folder else []
+            lines and append(canvas, {"op": "live", "vals": {}, "lines": lines[-3:]})
+        except OSError:
+            pass
         try:
             with open(path, "rb") as f:
                 size, ours = os.fstat(f.fileno()).st_size, os.fstat(f.fileno()).st_uid == os.getuid()
@@ -367,7 +415,7 @@ def fold(ops):
                 new(o["n"], o["t"])
             elif op == "call":
                 turn = turns[-1] if turns else new()
-                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "art": None, "vals": {}, "past": {}}
+                calls[o["id"]] = {"t": o["t"], "end": None, "ok": None, "draw": None, "note": None, "tool": o.get("tool"), "art": None, "vals": {}, "past": {}, "lines": []}
                 home[o["id"]] = turn
                 turn["calls"].append(calls[o["id"]])
                 given(calls[o["id"]], early)  # its first values were here before it
@@ -379,6 +427,7 @@ def fold(ops):
                 running = [c for i, c in calls.items() if c["end"] is None and home[i] is turns[-1] and turns[-1]["end"] is None][-1:]
                 if running:
                     given(running[0], o["vals"])
+                    running[0]["lines"] = (running[0]["lines"] + o.get("lines", []))[-3:]  # what it printed last
                 elif stage:  # a command's first values can be here before the record of its call: they wait for it
                     early = {**early, **o["vals"]}
                 elif calls and list(calls.values())[-1]["art"]:  # and its last ones after the call has ended
@@ -543,12 +592,23 @@ def selftest():
             p.kill()
     stage = fold([{"op": "turn", "n": 1, "t": 0}, {"op": "call", "id": 9, "t": 0}, {"op": "turn", "n": 2, "t": 1},
                   {"op": "stage", "art": ["<fill a/b>██</fill>"]}, {"op": "call", "id": 0, "t": 1}, {"op": "done", "id": 0, "t": 1, "ok": True},
-                  {"op": "live", "vals": {"a": "1"}}, {"op": "call", "id": 1, "t": 1}, {"op": "live", "vals": {"a": "2"}}, {"op": "done", "id": 1, "t": 2, "ok": True},
-                  {"op": "live", "vals": {"a": "3"}}, {"op": "call", "id": 2, "t": 3}])[0]
-    assert not stage[0]["calls"][0]["art"] and not stage[0]["calls"][0]["vals"]  # a call left open by an earlier turn takes nothing
+                  {"op": "live", "vals": {"a": "1"}}, {"op": "call", "id": 1, "t": 1}, {"op": "live", "vals": {"a": "2"}}, {"op": "live", "vals": {}, "lines": ["x"]},
+                  {"op": "done", "id": 1, "t": 2, "ok": True}, {"op": "live", "vals": {"a": "3"}}, {"op": "live", "vals": {}, "lines": ["late"]}, {"op": "call", "id": 2, "t": 3},
+                  {"op": "live", "vals": {}, "lines": ["1", "2"]}, {"op": "live", "vals": {}, "lines": ["3", "4"]}])[0]
+    assert not stage[0]["calls"][0]["art"] and not stage[0]["calls"][0]["vals"] and not stage[0]["calls"][0]["lines"]  # a call left open by an earlier turn takes nothing
     stage = stage[1]["calls"]
     # a picture goes to the call that sends it values, not to a quick call before it; a value may be here before its call, or after its end
     assert not stage[0]["art"] and stage[1]["art"] and stage[1]["vals"] == {"a": "3"} and stage[1]["past"] == {"a": [1.0, 2.0, 3.0]} and not stage[2]["art"] and stage[2]["vals"] == {}
+    assert stage[1]["lines"] == ["x"] and stage[2]["lines"] == ["2", "3", "4"]  # what is printed goes to the call that runs now, its last three lines
+    with tempfile.TemporaryDirectory() as d:
+        seen, out = {}, os.path.join(d, "b1.output")
+        open(out, "w").write("one\n\ntwo\nha")
+        assert printed(d, seen) == ["one", "two"] and printed(d, seen) == []  # half a line waits for its end, and nothing is read twice
+        open(out, "a").write("lf\n" + "y" * 300 + "\n")
+        assert printed(d, seen) == ["half", "y" * 200 + "…"] and printed(os.path.join(d, "gone"), seen) == []
+        os.utime(out, (0, 0))
+        assert printed(d, {}) == []  # what an earlier command left is not this one's
+    assert outputs("no-such-session") is None
     print("ok")
 
 
