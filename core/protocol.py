@@ -251,6 +251,8 @@ def selftest():
     assert not only_list(["   TOOL    CALLS", "────────────────", "1  search  797", "2  listing 415"])  # a table
     assert not only_list(good) and not only_list(["╭────────╮", "│✔ search│", "╰───┳────╯", "    ▼", "╭────────╮", "│○ tests │", "╰────────╯"])
     assert loose_ends(["╭───╮", "╰───╯", "  ┃", "╭───╮", "╰───╯"]) == []  # a connection may run from box edge to box edge
+    assert loose_ends(["the api", "  ┃ asks", "  ▼", "the store"]) == [] and len(loose_ends(["api ┳", "     ┃", "     ▼"])) == 1  # or start at plain text, but not beside its junction
+    assert loose_ends(["my project", "  │", "  ├─ core", "  │", "  └─ tests"]) == [] and len(loose_ends(["title", "│ ab │", "╰────╯"])) == 2  # a tree hangs under its title; a box needs its top
     grid = [r[2:] for r in FORMS.split("grid:")[1].split("plot:")[0].splitlines()[1:4]]
     assert not only_list(grid) and only_list(["- one", "- two", "- three"])  # the book's own grid is a picture; a list is not
     assert not only_list(["<dim>before</dim>          <white>after</white>", "retry 3 times   retry <new>once</new>", "timeout 30 s    timeout <new>5 s</new>"])

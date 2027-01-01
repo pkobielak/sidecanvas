@@ -83,7 +83,7 @@ def only_list(art):
 
 
 def loose_ends(art):
-    # a box side (│) must start and end at a corner or junction; a connection (┃) may also end on a box edge
+    # a box side (│) must start and end at a corner or junction, a tree's line may start at its title; a connection (┃) may also end on a box edge or at text, but not just beside what it should meet
     grid = []
     for line in art:
         row = []
@@ -111,7 +111,8 @@ def loose_ends(art):
                 if at(row, x) not in ok:
                     near = [n for n in (x - 2, x - 1, x + 1, x + 2) if n >= 0 and at(row, n) in ok - edge]
                     hint = f"; the line it should meet is at column {near[0] + 1}" if near else ""
-                    found.append(f"line {(top if side == 'above' else r - 1) + 1}, column {x + 1}: this vertical line meets nothing {side}{hint}")
+                    if near or not edge and (side == "below" or at(r, x) not in ("├", "└")):
+                        found.append(f"line {(top if side == 'above' else r - 1) + 1}, column {x + 1}: this vertical line meets nothing {side}{hint}")
     return found
 
 
